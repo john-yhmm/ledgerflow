@@ -1,0 +1,46 @@
+# Values in ${...} come from the environment. There are no defaults for secrets: the application fails to start instead.
+spring:
+  application:
+    name: ledgerflow
+  datasource:
+    url: ${LEDGERFLOW_DB_URL}
+    username: ledgerflow_app
+    password: ${LEDGERFLOW_APP_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      # A webhook must get its 503 quickly when the database is busy, so that the provider can retry.
+      connection-timeout: 2000
+      data-source-properties:
+        ApplicationName: ledgerflow
+        # Otherwise PostgreSQL error details, which can contain row values, end up in exceptions and logs.
+        logServerErrorDetail: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  address: 127.0.0.1
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+ledgerflow:
+  operator:
+    password: ${LEDGERFLOW_OPERATOR_PASSWORD}

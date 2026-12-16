@@ -14,7 +14,7 @@ See [feature-list.json](feature-list.json) for what is done and [claude-progress
 
 ## Run it
 
-You need JDK 25, Docker, `jq`, `curl` and `openssl`.
+You need JDK 25, Docker, `jq`, `curl`, `openssl` and `python3`. Details: [docs/operations/local-development.md](docs/operations/local-development.md).
 
 ```bash
 ./init.sh                  # checks tools, creates .env, starts PostgreSQL, migrates, smoke-tests the app

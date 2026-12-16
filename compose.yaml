@@ -1,0 +1,26 @@
+# Local development only. Start it with ./init.sh, which creates .env first.
+name: ledgerflow
+
+services:
+  postgres:
+    # The tests read this line too, so both always use the same version.
+    image: postgres:18.7-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    environment:
+      POSTGRES_DB: ledgerflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
+      LEDGERFLOW_OWNER_PASSWORD: ${LEDGERFLOW_OWNER_PASSWORD:?run ./init.sh first}
+      LEDGERFLOW_APP_PASSWORD: ${LEDGERFLOW_APP_PASSWORD:?run ./init.sh first}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./backend/db/bootstrap:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP on purpose: during first-time set-up the server answers only on its socket.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=ledgerflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
