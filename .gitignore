@@ -1,0 +1,19 @@
+# Secrets and local state. This repository is public: keep this section first.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.hprof
+.claude/settings.local.json
+
+# Build output
+target/
+*.class
+*.log
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

@@ -1,0 +1,34 @@
+# LedgerFlow
+
+LedgerFlow is an educational simulation of the money side of a marketplace: it receives payment-provider events, records payments, and posts them to a double-entry ledger.
+
+The problem it studies:
+
+> How can a financial platform stay correct when external events are duplicated, delayed, reordered or ambiguous, and when its own processes crash?
+
+**It is a simulation.** It never handles real money, real cards or real customers. The accounting model is a simplification that no accountant has reviewed, and it claims no compliance with any standard.
+
+## Status
+
+See [feature-list.json](feature-list.json) for what is done and [claude-progress.md](claude-progress.md) for the current state. A feature counts as done only when `scripts/verify.sh full` has run its listed tests.
+
+## Run it
+
+You need JDK 25, Docker, `jq`, `curl` and `openssl`.
+
+```bash
+./init.sh                  # checks tools, creates .env, starts PostgreSQL, migrates, smoke-tests the app
+./scripts/run-app.sh       # runs the application on http://127.0.0.1:8080
+./scripts/verify.sh quick  # format, compile, unit tests, module rules (no Docker)
+./scripts/verify.sh full   # everything, against a real PostgreSQL
+```
+
+## Read it
+
+| If you want | Start here |
+|---|---|
+| What it does and does not do | [docs/product/prd.md](docs/product/prd.md) |
+| The accounting, with worked examples | [docs/domain/accounting-model.md](docs/domain/accounting-model.md) |
+| The architecture | [docs/architecture/overview.md](docs/architecture/overview.md) |
+| How one payment is processed, and what happens in a crash | [docs/architecture/payment-capture.md](docs/architecture/payment-capture.md) |
+| Why it is built this way | [docs/architecture/adr/](docs/architecture/adr/) |
