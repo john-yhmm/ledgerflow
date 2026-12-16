@@ -1,0 +1,69 @@
+# Threat model
+
+LedgerFlow runs on a developer's machine with synthetic data. This document separates what is protected now from what a production system would also need.
+
+## Trust boundaries
+
+```mermaid
+flowchart LR
+    subgraph Untrusted
+      P[Anyone who can reach the webhook endpoint]
+      M[Merchant endpoint]
+    end
+    subgraph Application
+      W[Webhook verification] --> A[Modules]
+      O[Operator API] --> A
+    end
+    subgraph Database
+      R[ledgerflow_app privileges] --> T[(Tables and triggers)]
+    end
+    P -->|signature| W
+    Op[Operator] -->|password| O
+    A -->|limited role| R
+    A -->|signed| M
+```
+
+| Boundary | Checked by |
+|---|---|
+| Internet to webhook endpoint | Signature, timestamp, size and content type, before anything is stored |
+| Operator to API | Password; everything not listed is denied |
+| Application to database | A role that cannot change posted entries |
+| Application to merchant | The URL comes from configuration, never from a request |
+
+## Threats
+
+| Threat | Control | What remains |
+|---|---|---|
+| Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge |
+| Replayed webhook | Five-minute window, then the inbox key | None known |
+| Header tricks (repeated or malformed headers) | Each header exactly once, in a strict format | |
+| One provider's message sent to another provider's path | Each provider has its own secrets; sharing one stops start-up | |
+| Very large body | JSON only; at most 64 KB is read | Slow clients can hold connections. Needs a proxy. |
+| Wrong amount through lenient parsing | Decimals, strings and duplicate keys are rejected | |
+| Wrong amount through a wrong unit | Comparison with the registered amount | The same mistake on both sides |
+| Posted entries changed | Role privileges and triggers | The owner role can still do it |
+| Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it |
+| Stolen operator password | Generated, used only on the local machine | No lockout, no rate limit |
+| Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
+| Secrets in the public repository | `.env` is ignored; `.env.example` has empty values | Human error |
+| Secrets or payloads in logs | Logs carry codes and ids; database error details are switched off | |
+
+## Deferred, and why
+
+| Item | When |
+|---|---|
+| Accounts, roles, per-object authorization, tenant isolation | With sellers. One operator has nothing to be isolated from. |
+| Two-person approval for requeue and payouts | With payouts |
+| Rate limiting, TLS, protection from slow clients | Before any exposure beyond the local machine, at a proxy |
+| Reconciliation | After settlement |
+| Secrets manager, encryption of stored payloads | Before real data, which is out of scope |
+
+## Limits on AI
+
+No AI component exists in the application. If one is added, it must not approve payouts, issue refunds, post entries or hold database credentials.
+
+Claude Code works on this repository. Its settings ask before a push and deny reading `.env`. These prevent accidents. They are not a security boundary: the same command written differently is not matched. Keep nothing valuable in `.env`.
+
+## Security tests
+
+Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; refusal to start with excessive privileges.

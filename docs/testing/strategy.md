@@ -1,0 +1,67 @@
+# Testing strategy
+
+## Levels
+
+| Level | Runs in | Covers |
+|---|---|---|
+| Unit (`*Test`) | `verify.sh quick` and `full` | State table, posting lines, money, signatures, retry delays |
+| Structure (`*Test`) | `verify.sh quick` and `full` | Module boundaries, rules for tests |
+| Database (`*IT`) | `verify.sh full` | Constraints, privileges, transactions, races, HTTP endpoints |
+| Crash (`*IT`) | `verify.sh full` | The packaged application as a separate process, killed and restarted |
+
+Database behaviour is always tested on a real PostgreSQL of the version we use, started by Testcontainers.
+
+## Rules
+
+1. **Never put `@Transactional` on a database test.** It rolls back at the end, so the balance trigger, which fires at commit, would never run. The test would pass without testing anything. A structure test enforces this.
+2. **Connect as `ledgerflow_app`.** The container's default user is a superuser and would hide a missing grant.
+3. **A rejection test names its reason.** It checks the SQL state and the constraint, and has a valid twin that succeeds. Otherwise a typing error also counts as "rejected".
+4. **Background workers are off in tests.** Tests call one step at a time. Only the crash test polls.
+5. **Do not weaken a test to make code pass.** If the test is wrong, say why before changing it.
+
+## Race tests
+
+Starting twenty threads and hoping they collide proves little. Each race test forces the overlap:
+
+1. The test opens its own connection and takes the lock both workers need.
+2. It starts the workers.
+3. It waits until `pg_stat_activity` reports them as waiting for a lock, and fails if they never do.
+4. It releases the lock and checks the result.
+
+For each protection, the test has been seen to fail with the protection removed. The results are in the engineering notes.
+
+## Independent checks after every database test
+
+`LedgerOracle` reads the tables with its own SQL, as superuser, without using application code:
+
+- Every entry balances and equals its total.
+- Every capture entry has exactly one debit on 1100 and one credit on 2100.
+- A payment is CAPTURED exactly when it has one capture entry and one outbox event for the same amount.
+- The balances of 1100 and 2100 equal the literal number the test declared.
+
+The last check matters most. The others compare the system with itself, so they would all pass on a system that does nothing or that swaps the two accounts. A separate test corrupts data on purpose to show that each check can fail.
+
+## Failure catalogue
+
+| Failure | Expected result |
+|---|---|
+| Same webhook twice, one after the other or at once | One inbox row, one entry |
+| Second webhook id for the same capture | One entry, second event IGNORED |
+| Any order of authorized, failed, captured | CAPTURED, one entry |
+| Amount or currency differs | QUARANTINED, no entry |
+| Unreadable JSON, decimal amount, missing or future time | QUARANTINED |
+| Webhook before the payment is registered | Retried, then captured |
+| Commit fails | Nothing saved, attempt counted, retry succeeds |
+| Process killed during processing | Nothing saved, retry after restart succeeds |
+| Merchant returns 500, times out, or drops the reply | Sent again with the same id |
+| Attempts used up | QUARANTINED or DEAD, visible, can be requeued |
+
+## Performance
+
+Not tested yet, so no number may be quoted. When it is, the note must state the hardware, data volume, load shape and what was measured, and the tool will be k6.
+
+## Known limits of these tests
+
+- The test container runs PostgreSQL with `fsync` off. Killing the application proves nothing about losing power on the database server.
+- The crash test kills the application at one chosen point. The other points rest on PostgreSQL's transaction guarantees and on the commit-failure test.
+- `verify.sh` can be fooled by someone who edits its reports. Run it yourself before accepting a feature.
