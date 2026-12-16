@@ -72,8 +72,12 @@
         "Every order of authorized, failed and captured ends in CAPTURED",
         "The application role cannot change the expected amount or currency"
       ],
-      "tests": [],
-      "passes": false
+      "tests": [
+        "PaymentStateTest",
+        "PaymentRegistrationIT",
+        "PaymentStorageIT"
+      ],
+      "passes": true
     },
     {
       "id": "LF-004",

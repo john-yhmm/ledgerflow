@@ -17,10 +17,17 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: none
-  mvc:
-    problemdetails:
-      enabled: true
+      # Compares the mapping with the tables at start-up. Flyway creates them; Hibernate never does.
+      ddl-auto: validate
+  jackson:
+    # The defaults turn 100000.99 and "100000" into 100000 without an error, and keep the last of two equal keys.
+    deserialization:
+      accept-float-as-int: false
+      fail-on-unknown-properties: true
+    mapper:
+      allow-coercion-of-scalars: false
+    read:
+      strict-duplicate-detection: true
 
 server:
   address: 127.0.0.1

@@ -7,9 +7,21 @@ Newest first. Only results that were produced by running something are listed as
 | | |
 |---|---|
 | Branch | `feat/payment-capture`, not pushed |
-| Features passing | 2 of 24 (LF-001, LF-002) |
-| Application | Can post a capture to the ledger from inside, and shows the trial balance. No endpoint creates payments yet. |
-| Next task | LF-003: payment, registration, state machine |
+| Features passing | 3 of 24 (LF-001 to LF-003) |
+| Application | Registers payments, shows them and the trial balance. Cannot receive webhooks yet, so every payment stays PENDING. |
+| Next task | LF-004: webhook verification and inbox |
+
+## 2026-12-17: payment, registration and state machine (LF-003)
+
+**Done**
+- `V3__create_payment_and_operator_action.sql`, `Payment` with its state machine, `POST /api/v1/payments`, `GET /api/v1/payments/{id}`, audit log, one shape for API errors, strict JSON.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 43 unit tests and 144 database tests.
+- 15 rules removed one at a time. One removal was not noticed; a test was added and now catches it. Table in `docs/engineering-notes/0002-payment-state.md`.
+
+**Known problems**
+- A payment can be registered for a provider name that does not exist. LF-004 introduces the list of providers and must check against it.
 
 ## 2026-12-17: ledger posting (LF-002)
 

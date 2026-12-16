@@ -49,14 +49,31 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | `journal_line.amount_minor` | Amount in satang | Above 0 |
 | `journal_line.payment_id` | Which payment this line concerns | Needed later to see which payments are still open on 1100 |
 
-## payments, messaging, audit (*planned*)
+## payments
+
+`payment` holds what we expect and the most advanced state the provider has reported.
+
+| Column | Meaning | Rule |
+|---|---|---|
+| `provider`, `provider_payment_id` | The provider's name for this payment | Unique together. Every webhook refers to it. |
+| `order_reference` | The order it pays for | Not unique: an order may need a second payment |
+| `amount_minor`, `currency` | What we expect to be captured | The application cannot update them |
+| `status` | PENDING, AUTHORIZED, FAILED or CAPTURED | Only moves to a higher rank |
+| `version` | Goes up by one with each stored change | Managed by JPA |
+| `created_at` | Database time | The application cannot set it |
+
+Hibernate compares its mapping with this table at start-up and stops the application if they differ. It never changes the schema.
+
+## audit
+
+`operator_action` records who did what to which object, when, and why. The application can insert and read rows but not change or delete them. A reason is required for everything except registering a payment.
+
+## Still to come (*planned*)
 
 | Table | Purpose |
 |---|---|
-| `payments.payment` | Expected amount and current state |
 | `payments.provider_event` | Inbox |
 | `messaging.outbox_event` | Outbox |
-| `audit.operator_action` | Operator actions |
 
 ## Why constraints exist although Java also validates
 
@@ -79,6 +96,7 @@ Violations have names, so code and tests can tell them apart:
 | Entry not balanced | `23514` | `journal_entry_balanced` |
 | Change to a posted row | `23001` | `journal_is_immutable` |
 | Second entry for one fact | `23505` | `journal_entry_one_per_fact` |
+| Payment registered twice | `23505` | `payment_one_per_provider_payment` |
 
 **What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
 
@@ -88,5 +106,6 @@ Violations have names, so code and tests can tell them apart:
 |---|---|
 | `journal_entry` unique on (`posting_type`, `source_id`) | One entry per fact; lookup by payment |
 | `journal_line` primary key (`entry_id`, `line_no`) | Balance check, reading an entry |
+| `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.
