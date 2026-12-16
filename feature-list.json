@@ -22,7 +22,8 @@
         "ModuleStructureTest",
         "OperatorPropertiesTest",
         "ApplicationSecurityIT",
-        "DatabaseRolesIT"
+        "DatabaseRolesIT",
+        "TestRulesTest"
       ],
       "passes": true
     },
@@ -44,8 +45,16 @@
         "The trial balance is calculated from journal lines and its debits equal its credits",
         "The application refuses to start if its role could change the journal"
       ],
-      "tests": [],
-      "passes": false
+      "tests": [
+        "JournalConstraintsIT",
+        "LedgerPostingIT",
+        "TrialBalanceIT",
+        "JournalPrivilegeCheckIT",
+        "LedgerOracleIT",
+        "PaymentCapturePostingTest",
+        "MoneyTest"
+      ],
+      "passes": true
     },
     {
       "id": "LF-003",

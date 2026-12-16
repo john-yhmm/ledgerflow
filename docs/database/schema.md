@@ -65,12 +65,28 @@ Java protects one code path. The database protects the data from every path, inc
 - Two workers can both check "no entry exists for this payment" and both be right. Only a unique constraint makes the second insert fail.
 - An entry is written as several rows. Only a check at commit sees the finished entry.
 
+## The two kinds of triggers in `ledger`
+
+| Trigger | When it runs | What it does |
+|---|---|---|
+| `journal_entry_balanced`, `journal_line_balanced` | Once per inserted row, at commit or at `SET CONSTRAINTS ... IMMEDIATE` | Compares the debits and the credits of that entry with its total |
+| `journal_entry_immutable`, `journal_line_immutable` | Once per statement, before it | Refuses update, delete and truncate |
+
+Violations have names, so code and tests can tell them apart:
+
+| Violation | SQLSTATE | Constraint name |
+|---|---|---|
+| Entry not balanced | `23514` | `journal_entry_balanced` |
+| Change to a posted row | `23001` | `journal_is_immutable` |
+| Second entry for one fact | `23505` | `journal_entry_one_per_fact` |
+
+**What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
+
 ## Indexes
 
 | Index | Serves |
 |---|---|
 | `journal_entry` unique on (`posting_type`, `source_id`) | One entry per fact; lookup by payment |
 | `journal_line` primary key (`entry_id`, `line_no`) | Balance check, reading an entry |
-| `journal_line` on `account_code` | Trial balance per account |
 
-An index is added when a query needs it, not in advance: each one slows every insert.
+An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

@@ -34,7 +34,7 @@ class SecurityConfiguration {
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus")
+                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus", "/api/v1/ledger/trial-balance")
                         .hasRole(OPERATOR)
                         .anyRequest()
                         .denyAll())

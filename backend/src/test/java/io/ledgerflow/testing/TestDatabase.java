@@ -53,6 +53,26 @@ public final class TestDatabase {
         return DriverManager.getConnection(url(), role.username(), role.password());
     }
 
+    /**
+     * Only a superuser can do this: the replica setting switches off the triggers that protect the journal, also for
+     * the owner.
+     */
+    static void emptyTables() throws SQLException {
+        try (var superuser = connect(Role.SUPERUSER);
+                var command = superuser.createStatement()) {
+            command.execute("SET session_replication_role = replica");
+            command.execute("""
+                    DO $$
+                    BEGIN
+                        EXECUTE (
+                            SELECT 'TRUNCATE ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
+                            FROM pg_tables
+                            WHERE schemaname IN ('ledger', 'payments', 'messaging', 'audit')
+                              AND tablename <> 'ledger_account');
+                    END $$""");
+        }
+    }
+
     private static PostgreSQLContainer start() {
         var container = new PostgreSQLContainer(imageFromComposeFile())
                 .withDatabaseName("ledgerflow")

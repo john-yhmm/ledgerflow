@@ -8,7 +8,7 @@ Amounts must be exact and must never lose their currency.
 
 ## Decision
 
-A `Money` value holds a 64-bit count of satang and a currency. Arithmetic fails on overflow and on mixed currencies. JSON amounts must be integers; Jackson's default of cutting off decimals is switched off.
+A `Money` value holds a 64-bit count of satang, always above zero, and a currency. Direction is a journal side and never a sign. `Money` has no arithmetic yet because nothing needs it; when it does, overflow and mixed currencies must fail. JSON amounts must be integers; Jackson's default of cutting off decimals is switched off.
 
 ## Alternatives rejected
 

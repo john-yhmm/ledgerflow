@@ -6,10 +6,28 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `main` |
-| Features passing | 1 of 24 (LF-001) |
-| Application | Starts, refuses everything except health and metrics. No business features. |
-| Next task | LF-002: ledger tables and posting |
+| Branch | `feat/payment-capture`, not pushed |
+| Features passing | 2 of 24 (LF-001, LF-002) |
+| Application | Can post a capture to the ledger from inside, and shows the trial balance. No endpoint creates payments yet. |
+| Next task | LF-003: payment, registration, state machine |
+
+## 2026-12-17: ledger posting (LF-002)
+
+**Done**
+- `V2__create_ledger.sql`: accounts, journal, balance trigger, immutability triggers, grants.
+- `Ledger.postPaymentCapture`, trial balance endpoint, start-up check of journal privileges.
+- `LedgerOracle`: checks the stored ledger after every database test with its own SQL. `TestRulesTest`: bans `@Transactional` in tests.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 20 unit tests and 98 database tests.
+- All tests also with the machine's time zone set to UTC and to America/New_York.
+- 16 protections removed one at a time: each was noticed by at least one test. Table in `docs/engineering-notes/0001-ledger-posting.md`.
+
+**Not run**
+- The new migration against the local database, and the endpoint by hand. Run `./scripts/migrate.sh` before starting the application, or it will refuse to start.
+
+**Decided**
+- No index on `journal_line.account_code`: the trial balance reads every line, so the index would not help.
 
 ## 2026-12-17: project set-up
 
@@ -27,9 +45,10 @@ Newest first. Only results that were produced by running something are listed as
 - `verify.sh` refused, as it should: an edited, a committed-edited and a renamed migration; missing Docker; JDK 23; features claimed without tests, with a test that did not run, with a skipped test, or with a dependency that does not pass.
 - Protections removed to see the tests fail: the 15-second limit, the revoked database privileges, the module boundary.
 
+- The migration hook in a live session: it refused an edit to `V1`.
+
 **Not run**
 - The CI workflow. Nothing has been pushed, so it has never executed.
-- The migration hook inside a live Claude Code session. Only the script itself was tested.
 
 ## Open questions for the owner
 

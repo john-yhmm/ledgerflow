@@ -1,0 +1,102 @@
+package io.ledgerflow.testing;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.ledgerflow.testing.TestDatabase.Role;
+import java.sql.Connection;
+import java.sql.SQLException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** The checker must be able to fail. Each test corrupts the ledger in one way, inside a transaction that is undone. */
+class LedgerOracleIT extends DatabaseTest {
+
+    private static final String ENTRY = "00000000-0000-0000-0000-000000000001";
+    private static final String PAYMENT = "00000000-0000-0000-0000-000000000002";
+
+    private Connection superuser;
+
+    @BeforeEach
+    void storeOneCorrectCapture() throws SQLException {
+        superuser = TestDatabase.connect(Role.SUPERUSER);
+        superuser.createStatement().execute("SET session_replication_role = replica");
+        superuser.setAutoCommit(false);
+        run("""
+                INSERT INTO ledger.journal_entry
+                    (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id)
+                VALUES ('%s', 'PAYMENT_CAPTURE', '%s', 'THB', 100000, now(), now(), gen_random_uuid())""".formatted(ENTRY, PAYMENT));
+        run("""
+                INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
+                VALUES ('%1$s', 1, '1100', 'D', 100000, '%2$s'), ('%1$s', 2, '2100', 'C', 100000, '%2$s')""".formatted(ENTRY, PAYMENT));
+    }
+
+    @AfterEach
+    void undo() throws SQLException {
+        superuser.rollback();
+        superuser.close();
+    }
+
+    @Test
+    void accepts_a_correct_ledger() {
+        assertThatCode(() -> LedgerOracle.check(superuser, 100_000)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void notices_a_missing_line() throws SQLException {
+        run("DELETE FROM ledger.journal_line WHERE side = 'C'");
+        assertRejected("unbalanced journal entries");
+    }
+
+    @Test
+    void notices_lines_that_agree_with_each_other_but_not_with_the_total() throws SQLException {
+        run("UPDATE ledger.journal_line SET amount_minor = 1");
+        assertRejected("unbalanced journal entries");
+    }
+
+    @Test
+    void notices_swapped_accounts() throws SQLException {
+        run("UPDATE ledger.journal_line SET side = CASE side WHEN 'D' THEN 'C' ELSE 'D' END");
+        assertRejected("capture entries that are not 1100 debit, 2100 credit");
+    }
+
+    @Test
+    void notices_a_line_for_another_payment() throws SQLException {
+        run("UPDATE ledger.journal_line SET payment_id = gen_random_uuid() WHERE side = 'D'");
+        assertRejected("capture entries that are not 1100 debit, 2100 credit");
+    }
+
+    @Test
+    void notices_a_balanced_entry_with_the_wrong_amount() throws SQLException {
+        run("UPDATE ledger.journal_line SET amount_minor = 1000");
+        run("UPDATE ledger.journal_entry SET total_minor = 1000");
+        assertRejected("captured amounts in the journal");
+    }
+
+    @Test
+    void notices_that_nothing_was_posted() throws SQLException {
+        run("DELETE FROM ledger.journal_line");
+        run("DELETE FROM ledger.journal_entry");
+        assertRejected("captured amounts in the journal");
+    }
+
+    @Test
+    void notices_money_on_an_account_outside_capture_entries() throws SQLException {
+        run("ALTER TABLE ledger.journal_entry DROP CONSTRAINT journal_entry_posting_type_known");
+        run("UPDATE ledger.journal_entry SET posting_type = 'OTHER'");
+        assertThatThrownBy(() -> LedgerOracle.check(superuser)).hasMessageContaining("account balances");
+    }
+
+    private void assertRejected(String reason) {
+        assertThatThrownBy(() -> LedgerOracle.check(superuser, 100_000))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining(reason);
+    }
+
+    private void run(String sql) throws SQLException {
+        try (var command = superuser.createStatement()) {
+            command.execute(sql);
+        }
+    }
+}
