@@ -1,0 +1,356 @@
+{
+  "rules": [
+    "Never delete or soften a requirement. Replace it only with the owner's approval, and say so in claude-progress.md.",
+    "passes is true only after ./scripts/verify.sh full ran every test listed in tests, and all of them passed.",
+    "verify.sh full fails when a feature with passes true lists no tests, or a test that did not run and pass."
+  ],
+  "features": [
+    {
+      "id": "LF-001",
+      "category": "foundation",
+      "priority": 1,
+      "description": "A clean checkout can be built, started and verified with documented commands, and the application runs with a restricted database role.",
+      "dependencies": [],
+      "acceptance": [
+        "./init.sh creates .env only if it is missing, starts PostgreSQL, migrates, and ends with a healthy application",
+        "The application connects as ledgerflow_app, which cannot create objects and has lock and transaction time limits",
+        "Everything except the health endpoint is refused without credentials",
+        "Undeclared module dependencies and cycles fail the build",
+        "verify.sh quick always reports PARTIAL; verify.sh full exits with an error when Docker is not available"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-002",
+      "category": "ledger",
+      "priority": 1,
+      "description": "A payment capture is posted as one balanced, immutable double-entry journal entry.",
+      "dependencies": ["LF-001"],
+      "acceptance": [
+        "A capture of THB 1,000.00 debits 1100 and credits 2100 with 100000 satang each",
+        "An entry with missing, unequal or extra lines cannot be committed, as the application role or as the owner",
+        "Posted entries and lines cannot be updated, deleted or truncated, as the application role or as the owner",
+        "A second capture entry for the same payment is rejected, also when two sessions post at the same time",
+        "Posting without an existing transaction is refused",
+        "accounting_date is the Bangkok day of the capture time",
+        "The trial balance is calculated from journal lines and its debits equal its credits",
+        "The application refuses to start if its role could change the journal"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-003",
+      "category": "payments",
+      "priority": 1,
+      "description": "An operator registers an expected payment, and its state changes only by rules that do not depend on event order.",
+      "dependencies": ["LF-002"],
+      "acceptance": [
+        "Registration stores order reference, provider payment id, amount and currency, and writes an audit row in the same transaction",
+        "Registering the same provider payment id again returns a conflict and changes nothing",
+        "Amounts that are zero, negative, decimal or text, and currencies other than THB, are refused",
+        "Every cell of the state table in docs/domain/domain-model.md is covered",
+        "Every order of authorized, failed and captured ends in CAPTURED",
+        "The application role cannot change the expected amount or currency"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-004",
+      "category": "payments",
+      "priority": 1,
+      "description": "Signed provider webhooks are verified over their raw bytes and stored durably before they are acknowledged.",
+      "dependencies": ["LF-003"],
+      "acceptance": [
+        "A valid webhook is answered with 200 after its exact bytes are committed",
+        "Missing, malformed, repeated or wrong signature headers are answered with 401 and store nothing",
+        "A timestamp more than five minutes away is refused",
+        "Both secrets are accepted during a key rotation, and the key used is recorded",
+        "A body above 64 KB is answered with 413 and stores nothing",
+        "The same webhook twice, one after the other or at the same time, gives one inbox row and two 200 answers",
+        "The same id with a different body is stored as a second row",
+        "A database failure is answered with 503, never 200"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-005",
+      "category": "payments",
+      "priority": 1,
+      "description": "A stored event is applied once: payment state, journal entry and outbox event commit together.",
+      "dependencies": ["LF-004"],
+      "acceptance": [
+        "A captured event produces one CAPTURED payment, one entry and one outbox event in one transaction",
+        "Two event ids for the same capture, processed by two workers at the same time, produce one entry",
+        "Two workers on the same event: the second passes over it without waiting",
+        "If the commit fails, nothing is saved, the attempt is counted and a retry succeeds",
+        "The attempt is counted before processing begins",
+        "A late failure report cannot change an event that is already finished or claimed again",
+        "An event that arrives before its payment is registered is retried and then applied"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-006",
+      "category": "operations",
+      "priority": 1,
+      "description": "Events that cannot be applied are visible with their amounts and can be requeued with a recorded reason.",
+      "dependencies": ["LF-005"],
+      "acceptance": [
+        "A different amount or currency, unreadable JSON and a decimal amount are quarantined without retries and without an entry",
+        "Events that use up their attempts are quarantined",
+        "The operator list shows quarantined events and the total reported amount per currency",
+        "Requeue needs a reason, writes an audit row in the same transaction, and works only on quarantined events",
+        "A requeued event leads to one entry in the ledger",
+        "attempts never decreases"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-007",
+      "category": "messaging",
+      "priority": 1,
+      "description": "A captured payment is announced to the merchant by a signed HTTP notification, at least once.",
+      "dependencies": ["LF-005"],
+      "acceptance": [
+        "The notification is sent outside any database transaction",
+        "The signature can be verified by an independent implementation",
+        "Status 500, a timeout, a redirect or a lost reply leads to another delivery with the same id",
+        "After 15 attempts the event is DEAD, visible, and can be requeued with a reason",
+        "The payload carries the payment version after the capture"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-008",
+      "category": "reliability",
+      "priority": 1,
+      "description": "Killing the application during processing loses nothing and repeats no financial effect.",
+      "dependencies": ["LF-005", "LF-007"],
+      "acceptance": [
+        "The packaged application is killed while its processing transaction is open",
+        "Right after the kill there is no captured payment, no entry and no outbox event, and the attempt is counted",
+        "After a restart there is one captured payment and one entry, and the merchant receives the notification"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-009",
+      "category": "operations",
+      "priority": 1,
+      "description": "One payment can be followed through the system, and stuck work is measurable.",
+      "dependencies": ["LF-007"],
+      "acceptance": [
+        "One correlation id is on the inbox row, the journal entry, the outbox event and the log lines",
+        "Metrics show accepted and rejected webhooks, the age of the oldest waiting row, and quarantined and dead rows",
+        "Logs contain no payloads, signatures or secrets"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-010",
+      "category": "simulation",
+      "priority": 1,
+      "description": "A provider simulator that shares no code with the backend can send difficult webhooks and receive notifications.",
+      "dependencies": ["LF-004", "LF-007"],
+      "acceptance": [
+        "It sends duplicate, reordered, tampered and stale webhooks",
+        "It receives notifications, verifies their signatures and reports duplicates",
+        "The demo in docs/operations/local-development.md ends with one captured payment, one entry and one notification"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-011",
+      "category": "ledger",
+      "priority": 2,
+      "description": "Posted mistakes are corrected with an exact reversal and a new entry.",
+      "dependencies": ["LF-002"],
+      "acceptance": [
+        "A reversal mirrors the original lines and refers to the original entry",
+        "An entry can be reversed at most once",
+        "A corrected entry for the same business fact can be posted, and the history shows all three entries"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-012",
+      "category": "ledger",
+      "priority": 2,
+      "description": "Captures that could not be matched are posted to a suspense account, so received money is always in the books.",
+      "dependencies": ["LF-006", "LF-011"],
+      "acceptance": [
+        "A quarantined capture with a readable amount has a suspense entry",
+        "Resolving it moves the amount from suspense to the right account",
+        "Must be finished before provider settlement"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-013",
+      "category": "marketplace",
+      "priority": 2,
+      "description": "Orders, order items and sellers exist, and an order total equals its expected payment.",
+      "dependencies": ["LF-003"],
+      "acceptance": [
+        "An order with items from several sellers has one expected payment for its total"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-014",
+      "category": "marketplace",
+      "priority": 2,
+      "description": "Fulfilment releases held funds: seller payable, commission and VAT on the commission.",
+      "dependencies": ["LF-011", "LF-013"],
+      "acceptance": [
+        "The worked example in docs/domain/accounting-model.md is reproduced to the satang",
+        "The seller receives the rounding remainder, and no amount is lost for any input",
+        "Rates come from configuration and have a start date"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-015",
+      "category": "marketplace",
+      "priority": 2,
+      "description": "Full refunds before fulfilment.",
+      "dependencies": ["LF-011", "LF-013"],
+      "acceptance": [
+        "A refund moves held funds back without touching commission or VAT",
+        "The total refunded never exceeds the amount captured, also with refunds at the same time"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-016",
+      "category": "settlement",
+      "priority": 3,
+      "description": "Provider settlement reports are imported and post fees and bank receipts.",
+      "dependencies": ["LF-012", "LF-014"],
+      "acceptance": [
+        "Importing the same report twice changes nothing",
+        "Fees are posted as reported, not as calculated"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-017",
+      "category": "settlement",
+      "priority": 3,
+      "description": "Reconciliation compares provider records with the ledger and lists differences.",
+      "dependencies": ["LF-016"],
+      "acceptance": [
+        "Missing, extra and unequal items are separate categories",
+        "A difference is resolved by an operator with a reason, never automatically"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-018",
+      "category": "settlement",
+      "priority": 3,
+      "description": "Sellers are paid out, including when the bank's answer is unknown.",
+      "dependencies": ["LF-014", "LF-017"],
+      "acceptance": [
+        "A payout never exceeds the seller's available balance, also with payouts at the same time",
+        "A timeout leads to a status check with the provider, never to a blind retry",
+        "A payout needs approval by a person other than the one who requested it"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-019",
+      "category": "security",
+      "priority": 2,
+      "description": "Real user accounts and roles, with sellers separated from each other.",
+      "dependencies": ["LF-013"],
+      "acceptance": [
+        "A seller can never read another seller's data, proven for every endpoint",
+        "Requesting and approving a payout are different permissions"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-020",
+      "category": "security",
+      "priority": 3,
+      "description": "Login attempts and public endpoints are rate limited.",
+      "dependencies": ["LF-019"],
+      "acceptance": [
+        "Repeated failed logins are slowed down without locking out a correct login elsewhere"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-021",
+      "category": "operations",
+      "priority": 3,
+      "description": "Throughput and recovery time are measured with a documented method.",
+      "dependencies": ["LF-008", "LF-009"],
+      "acceptance": [
+        "A k6 script, the hardware, the data volume and the raw results are in the repository",
+        "The main bottleneck is named, with evidence"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-022",
+      "category": "api",
+      "priority": 3,
+      "description": "The HTTP API has an OpenAPI description that is checked against the code.",
+      "dependencies": ["LF-006"],
+      "acceptance": [
+        "A change to an endpoint without a change to the description fails the build"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-023",
+      "category": "frontend",
+      "priority": 4,
+      "description": "An operator screen for payments, quarantined events and the trial balance.",
+      "dependencies": ["LF-006", "LF-019"],
+      "acceptance": [
+        "An operator can find, understand and requeue a quarantined event without the command line"
+      ],
+      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-024",
+      "category": "ai",
+      "priority": 4,
+      "description": "A read-only assistant that explains reconciliation differences from evidence.",
+      "dependencies": ["LF-017", "LF-019"],
+      "acceptance": [
+        "It can read only through narrow, audited queries and can change nothing",
+        "Each statement refers to the record it is based on",
+        "It cannot approve payouts, issue refunds or post entries"
+      ],
+      "tests": [],
+      "passes": false
+    }
+  ]
+}
