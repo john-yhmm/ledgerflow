@@ -55,7 +55,7 @@ final class PaymentProblem extends ErrorResponseException {
 
     static PaymentProblem amountNotConfirmed() {
         return new PaymentProblem(
-                HttpStatus.CONFLICT, "AMOUNT_NOT_CONFIRMED", "The provider reported another amount.", null);
+                HttpStatus.CONFLICT, "AMOUNT_NOT_CONFIRMED", "This is not the amount that the event reports.", null);
     }
 
     static PaymentProblem alreadyCaptured() {

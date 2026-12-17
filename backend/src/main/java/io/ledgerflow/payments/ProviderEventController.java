@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Where an operator sees the money that could not be booked, and decides to try again. */
+/** Where an operator sees the events that could not be applied, and decides what becomes of them. */
 @RestController
 @RequestMapping("/api/v1/provider-events")
 class ProviderEventController {
@@ -33,14 +33,24 @@ class ProviderEventController {
             @NotBlank @Pattern(regexp = OperatorReason.FORMAT, message = OperatorReason.MESSAGE)
             String reason) {}
 
+    /** @param amountMinor the reported amount, repeated to confirm it. Left out if the event reports none. */
+    record ClosingRequest(
+            Long amountMinor,
+
+            @NotBlank @Pattern(regexp = OperatorReason.FORMAT, message = OperatorReason.MESSAGE)
+            String reason) {}
+
     private final Quarantine quarantine;
     private final CaptureAcceptance acceptance;
+    private final EventClosing closing;
     private final Inbox inbox;
     private final AuditLog audit;
 
-    ProviderEventController(Quarantine quarantine, CaptureAcceptance acceptance, Inbox inbox, AuditLog audit) {
+    ProviderEventController(
+            Quarantine quarantine, CaptureAcceptance acceptance, EventClosing closing, Inbox inbox, AuditLog audit) {
         this.quarantine = quarantine;
         this.acceptance = acceptance;
+        this.closing = closing;
         this.inbox = inbox;
         this.audit = audit;
     }
@@ -64,5 +74,11 @@ class ProviderEventController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void accept(@PathVariable UUID id, @Valid @RequestBody AcceptanceRequest request, Principal operator) {
         acceptance.accept(id, request.amountMinor(), request.reason(), operator.getName());
+    }
+
+    @PostMapping(path = "/{id}/close", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void close(@PathVariable UUID id, @Valid @RequestBody ClosingRequest request, Principal operator) {
+        closing.close(id, request.amountMinor(), request.reason(), operator.getName());
     }
 }

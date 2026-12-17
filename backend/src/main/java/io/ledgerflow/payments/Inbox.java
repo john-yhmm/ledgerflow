@@ -251,6 +251,13 @@ class Inbox {
                         WHERE id = ?""").param(id).update();
     }
 
+    /** Keeps the reason of the quarantine. The caller holds the lock from {@link #lockQuarantined}. */
+    void markClosed(UUID id) {
+        database.sql("UPDATE payments.provider_event SET status = 'CLOSED', finished_at = now() WHERE id = ?")
+                .param(id)
+                .update();
+    }
+
     private static Instant instant(OffsetDateTime time) {
         return time == null ? null : time.toInstant();
     }
