@@ -14,9 +14,17 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public record SimpayWebhook(String id, long timestamp, byte[] body, String signature) {
 
-    public static final String CURRENT_SECRET = "whsec_Y3VycmVudC1zaW1wYXktc2VjcmV0LTAwMDAwMDAwMDE=";
-    public static final String PREVIOUS_SECRET = "whsec_cHJldmlvdXMtc2ltcGF5LXNlY3JldC0wMDAwMDAwMDAx";
-    public static final String OTHERPAY_SECRET = "whsec_b3RoZXJwYXktc2VjcmV0LTAwMDAwMDAwMDAwMDAwMDE=";
+    public static final String CURRENT_SECRET = secretOf("current-simpay-secret-0000000001");
+    public static final String PREVIOUS_SECRET = secretOf("previous-simpay-secret-0000000001");
+    public static final String OTHERPAY_SECRET = secretOf("otherpay-secret-0000000000000001");
+
+    /**
+     * Test secrets are built from readable text. Written out in base64 they look like real keys, also to GitHub's secret
+     * scanning, and a false alarm every time makes it easy to miss a true one.
+     */
+    public static String secretOf(String text) {
+        return "whsec_" + Base64.getEncoder().encodeToString(text.getBytes(UTF_8));
+    }
 
     public static SimpayWebhook of(String id, String body) {
         return signed(id, Instant.now().getEpochSecond(), body.getBytes(UTF_8), CURRENT_SECRET);

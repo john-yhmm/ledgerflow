@@ -17,9 +17,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 
@@ -37,7 +39,7 @@ class WebhookVerifierTest {
             Clock.fixed(Instant.ofEpochSecond(NOW), ZoneOffset.UTC));
 
     @ParameterizedTest
-    @ValueSource(strings = {SimpayWebhook.CURRENT_SECRET, SimpayWebhook.PREVIOUS_SECRET})
+    @MethodSource("activeSecrets")
     void both_secrets_are_accepted_and_the_one_used_is_known(String secret) {
         var webhook = SimpayWebhook.signed("msg_1", NOW, BODY, secret);
 
@@ -47,6 +49,10 @@ class WebhookVerifierTest {
         assertThat(verified.body()).isEqualTo(BODY);
         assertThat(verified.webhookId()).isEqualTo("msg_1");
         assertThat(verified.sentAt()).isEqualTo(Instant.ofEpochSecond(NOW));
+    }
+
+    static Stream<String> activeSecrets() {
+        return Stream.of(SimpayWebhook.CURRENT_SECRET, SimpayWebhook.PREVIOUS_SECRET);
     }
 
     @Test

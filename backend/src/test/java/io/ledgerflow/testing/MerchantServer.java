@@ -13,7 +13,7 @@ import java.util.concurrent.Executors;
 /** The merchant's side of the notifications: a real HTTP server whose behaviour each test decides. */
 public final class MerchantServer {
 
-    public static final String SECRET = "whsec_bWVyY2hhbnQtc2VjcmV0LTAwMDAwMDAwMDAwMDAwMDE=";
+    public static final String SECRET = SimpayWebhook.secretOf("merchant-secret-0000000000000001");
 
     @FunctionalInterface
     public interface Behaviour {
