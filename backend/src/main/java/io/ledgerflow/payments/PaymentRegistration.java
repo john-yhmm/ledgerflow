@@ -11,10 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class PaymentRegistration {
 
+    private final Providers providers;
     private final Payments payments;
     private final AuditLog audit;
 
-    PaymentRegistration(Payments payments, AuditLog audit) {
+    PaymentRegistration(Providers providers, Payments payments, AuditLog audit) {
+        this.providers = providers;
         this.payments = payments;
         this.audit = audit;
     }
@@ -25,6 +27,9 @@ class PaymentRegistration {
      */
     @Transactional
     Payment register(String provider, String providerPaymentId, String orderReference, Money amount, String operator) {
+        if (!providers.knows(provider)) {
+            throw PaymentProblem.unknownProvider();
+        }
         var payment = Payment.expect(provider, providerPaymentId, orderReference, amount);
         try {
             payments.saveAndFlush(payment);

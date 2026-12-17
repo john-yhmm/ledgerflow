@@ -51,3 +51,7 @@ logging:
 ledgerflow:
   operator:
     password: ${LEDGERFLOW_OPERATOR_PASSWORD}
+  webhooks:
+    providers:
+      # One secret, or two separated by a comma while one replaces the other.
+      simpay: ${LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS}

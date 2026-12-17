@@ -17,13 +17,17 @@ public final class LockWaits {
 
     private LockWaits() {}
 
-    /** Waits until PostgreSQL reports one application session as blocked by another. Fails if it never happens. */
     public static void awaitOneBlockedSession() {
+        awaitBlockedSessions(1);
+    }
+
+    /** Waits until PostgreSQL reports this many application sessions as blocked by others. Fails if it never happens. */
+    public static void awaitBlockedSessions(int expected) {
         // Below the 3 s lock_timeout of the role, so that a timeout is not mistaken for a wait.
-        await("a session blocked by another")
+        await("sessions blocked by others")
                 .pollInterval(Duration.ofMillis(20))
                 .atMost(Duration.ofMillis(2_500))
-                .untilAsserted(() -> assertThat(blockedSessions()).isEqualTo(1));
+                .untilAsserted(() -> assertThat(blockedSessions()).isEqualTo(expected));
     }
 
     private static int blockedSessions() throws SQLException {

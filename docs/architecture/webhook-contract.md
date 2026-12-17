@@ -1,0 +1,50 @@
+# Webhook contract
+
+Both directions use the [Standard Webhooks](https://www.standardwebhooks.com) scheme. The simulator is written from this page and shares no code with the backend.
+
+## Signature
+
+| Header | Content |
+|---|---|
+| `webhook-id` | Identifies the message. The same when it is sent again. 1 to 64 letters, digits, `_` or `-`. |
+| `webhook-timestamp` | Time of this delivery attempt, in seconds since 1970 |
+| `webhook-signature` | `v1,` and the signature in base64. Up to five, separated by spaces. |
+
+The signature is HMAC-SHA256 over the bytes `<id>.<timestamp>.<body>`. The key is the base64-decoded part of the secret after `whsec_`.
+
+## From the provider to LedgerFlow
+
+`POST /webhooks/simpay`, `Content-Type: application/json`, at most 65,536 bytes.
+
+```json
+{
+  "type": "payment.captured",
+  "timestamp": "2026-12-01T03:00:00Z",
+  "data": { "paymentId": "pay_1", "amountMinor": 100000, "currency": "THB" }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `type` | `payment.authorized`, `payment.failed` or `payment.captured`. Other types are stored and ignored. |
+| `timestamp` | When the event happened, with a UTC offset. Not the time of delivery. |
+| `data.paymentId` | The provider payment id used at registration |
+| `data.amountMinor` | Whole satang. Required for `payment.captured`. |
+| `data.currency` | Required for `payment.captured` |
+
+Unknown fields are ignored, because a provider may add some.
+
+| Answer | Meaning | The provider should |
+|---|---|---|
+| 200 | The exact bytes are stored, now or earlier | stop |
+| 401 | Rejected. The answer does not say why; our log does. | fix it; sending the same again will not help |
+| 413, 415 | Too large, or not JSON | fix it |
+| 503 | Could not be stored | send it again with the same id |
+
+A 200 does not mean that the content made sense. Content is checked later, and problems appear in the operator's list of quarantined events.
+
+## Replacing a secret
+
+1. Put the new secret in front of the old one: `LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS=whsec_new,whsec_old`, and restart.
+2. Switch the provider to the new secret.
+3. When `key_id` on new rows in `payments.provider_event` shows only the new key, remove the old one and restart.

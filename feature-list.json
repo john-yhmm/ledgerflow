@@ -97,8 +97,13 @@
         "The same id with a different body is stored as a second row",
         "A database failure is answered with 503, never 200"
       ],
-      "tests": [],
-      "passes": false
+      "tests": [
+        "WebhookSecretTest",
+        "WebhookVerifierTest",
+        "ProvidersTest",
+        "WebhookEndpointIT"
+      ],
+      "passes": true
     },
     {
       "id": "LF-005",

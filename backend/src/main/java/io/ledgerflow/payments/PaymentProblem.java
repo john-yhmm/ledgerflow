@@ -23,6 +23,24 @@ final class PaymentProblem extends ErrorResponseException {
         return new PaymentProblem(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "There is no such payment.", null);
     }
 
+    static PaymentProblem unknownProvider() {
+        return new PaymentProblem(HttpStatus.BAD_REQUEST, "PROVIDER_UNKNOWN", "There is no such provider.", null);
+    }
+
+    static PaymentProblem webhookRejected() {
+        return new PaymentProblem(HttpStatus.UNAUTHORIZED, "WEBHOOK_REJECTED", "The webhook was rejected.", null);
+    }
+
+    static PaymentProblem webhookTooLarge() {
+        return new PaymentProblem(
+                HttpStatus.CONTENT_TOO_LARGE, "WEBHOOK_TOO_LARGE", "A webhook may have at most 65536 bytes.", null);
+    }
+
+    static PaymentProblem temporarilyUnavailable() {
+        return new PaymentProblem(
+                HttpStatus.SERVICE_UNAVAILABLE, "TEMPORARILY_UNAVAILABLE", "Please send this again later.", null);
+    }
+
     private static ProblemDetail problem(HttpStatus status, String code, String detail) {
         var problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setProperty("code", code);

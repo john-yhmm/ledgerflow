@@ -31,4 +31,5 @@ You need JDK 25, Docker, `jq`, `curl`, `openssl` and `python3`. Details: [docs/o
 | The accounting, with worked examples | [docs/domain/accounting-model.md](docs/domain/accounting-model.md) |
 | The architecture | [docs/architecture/overview.md](docs/architecture/overview.md) |
 | How one payment is processed, and what happens in a crash | [docs/architecture/payment-capture.md](docs/architecture/payment-capture.md) |
+| What a webhook must look like | [docs/architecture/webhook-contract.md](docs/architecture/webhook-contract.md) |
 | Why it is built this way | [docs/architecture/adr/](docs/architecture/adr/) |

@@ -64,6 +64,17 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 
 Hibernate compares its mapping with this table at start-up and stops the application if they differ. It never changes the schema.
 
+`provider_event` is the inbox: every verified webhook, exactly as it arrived.
+
+| Columns | Meaning | Rule |
+|---|---|---|
+| `provider`, `webhook_id`, `body`, `sent_at`, `signature`, `key_id`, `received_at` | Evidence | The application cannot update them |
+| `body_sha256` | Calculated by PostgreSQL from `body` | Unique with `provider` and `webhook_id` |
+| `correlation_id` | Created when the webhook is stored | Copied to everything it causes |
+| `status`, `reason_code`, `finished_at` | RECEIVED, PROCESSED, IGNORED or QUARANTINED, and why | A reason is required for the last two |
+| `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | Claims and retries | `attempts` never goes down |
+| `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency` | What the body says | NULL if missing, unreadable or not read yet |
+
 ## audit
 
 `operator_action` records who did what to which object, when, and why. The application can insert and read rows but not change or delete them. A reason is required for everything except registering a payment.
@@ -72,7 +83,6 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 
 | Table | Purpose |
 |---|---|
-| `payments.provider_event` | Inbox |
 | `messaging.outbox_event` | Outbox |
 
 ## Why constraints exist although Java also validates
@@ -106,6 +116,9 @@ Violations have names, so code and tests can tell them apart:
 |---|---|
 | `journal_entry` unique on (`posting_type`, `source_id`) | One entry per fact; lookup by payment |
 | `journal_line` primary key (`entry_id`, `line_no`) | Balance check, reading an entry |
+| `provider_event` unique on (`provider`, `webhook_id`, `body_sha256`) | One row per delivery |
+| `provider_event` on `next_attempt_at`, only RECEIVED rows | The worker looking for due work |
+| `provider_event` on `received_at`, only QUARANTINED rows | The operator's list |
 | `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

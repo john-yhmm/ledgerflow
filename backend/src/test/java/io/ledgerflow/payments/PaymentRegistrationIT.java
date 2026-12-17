@@ -114,12 +114,12 @@ class PaymentRegistrationIT extends DatabaseTest {
 
     @Test
     void another_broken_constraint_is_not_reported_as_a_duplicate() {
-        var tooLong = "x".repeat(33);
+        var tooLong = "x".repeat(65);
 
         assertThat(Rejection.of(
-                        () -> registration.register(tooLong, "pay_1", "order-1", Money.thb(100_000), "operator")))
-                .isEqualTo(new Rejection(CHECK_VIOLATION, "payment_provider_length"));
-        assertThatThrownBy(() -> registration.register(tooLong, "pay_1", "order-1", Money.thb(100_000), "operator"))
+                        () -> registration.register("simpay", "pay_1", tooLong, Money.thb(100_000), "operator")))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, "payment_order_reference_length"));
+        assertThatThrownBy(() -> registration.register("simpay", "pay_1", tooLong, Money.thb(100_000), "operator"))
                 .isNotInstanceOf(PaymentProblem.class);
     }
 
@@ -141,6 +141,17 @@ class PaymentRegistrationIT extends DatabaseTest {
 
         second.join().expectStatus().isEqualTo(HttpStatus.CONFLICT);
         assertThat(count("payments.payment")).isEqualTo(1);
+    }
+
+    @Test
+    void a_payment_at_an_unknown_provider_is_refused() {
+        post(VALID.replace("simpay", "nobody"))
+                .expectStatus()
+                .isBadRequest()
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("PROVIDER_UNKNOWN");
+        assertThat(count("payments.payment")).isZero();
     }
 
     @ParameterizedTest(name = "{0}")

@@ -109,6 +109,7 @@ Path-specific rules load from `.claude/rules/`.
 | Terms, states, invariants | `docs/domain/glossary.md`, `docs/domain/domain-model.md` |
 | Accounts and postings | `docs/domain/accounting-model.md` |
 | Modules, capture sequence, crash table | `docs/architecture/overview.md`, `docs/architecture/payment-capture.md` |
+| Webhook format and signature | `docs/architecture/webhook-contract.md` |
 | Decisions and rejected alternatives | `docs/architecture/adr/` |
 | Schema, migration policy | `docs/database/` |
 | Threats, who may call what | `docs/security/` |

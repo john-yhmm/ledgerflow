@@ -7,9 +7,25 @@ Newest first. Only results that were produced by running something are listed as
 | | |
 |---|---|
 | Branch | `feat/payment-capture`, not pushed |
-| Features passing | 3 of 24 (LF-001 to LF-003) |
-| Application | Registers payments, shows them and the trial balance. Cannot receive webhooks yet, so every payment stays PENDING. |
-| Next task | LF-004: webhook verification and inbox |
+| Features passing | 4 of 24 (LF-001 to LF-004) |
+| Application | Registers payments, verifies and stores webhooks. Nothing reads the stored events yet, so every payment stays PENDING. |
+| Next task | LF-005 and LF-006: claim, process, quarantine, requeue |
+
+## 2026-12-17: webhook verification and inbox (LF-004)
+
+**Done**
+- `V4__create_provider_event.sql`, `POST /webhooks/{provider}`, signature check, secrets per provider with rotation, `docs/architecture/webhook-contract.md`.
+- Registration now refuses unknown providers. This closes the gap noted under LF-003.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 82 unit tests and 163 database tests.
+- 12 protections removed one at a time: each was noticed. Table in `docs/engineering-notes/0003-webhook-intake.md`.
+
+**Changed test**
+- `another_broken_constraint_is_not_reported_as_a_duplicate` used a provider name that is too long. Such a name is now refused earlier, so the test uses an order reference that is too long. It checks the same rule.
+
+**Needs action on existing checkouts**
+- Run `./init.sh` again. It adds `LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS` to `.env`; without it the application does not start.
 
 ## 2026-12-17: payment, registration and state machine (LF-003)
 
@@ -19,9 +35,6 @@ Newest first. Only results that were produced by running something are listed as
 **Ran**
 - `./scripts/verify.sh full`: FULL PASS, 43 unit tests and 144 database tests.
 - 15 rules removed one at a time. One removal was not noticed; a test was added and now catches it. Table in `docs/engineering-notes/0002-payment-state.md`.
-
-**Known problems**
-- A payment can be registered for a provider name that does not exist. LF-004 introduces the list of providers and must check against it.
 
 ## 2026-12-17: ledger posting (LF-002)
 

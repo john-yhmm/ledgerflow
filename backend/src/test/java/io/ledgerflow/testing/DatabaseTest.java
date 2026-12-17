@@ -57,5 +57,9 @@ public abstract class DatabaseTest {
         registry.add("spring.datasource.url", TestDatabase::url);
         registry.add("spring.datasource.password", Role.APP::password);
         registry.add("ledgerflow.operator.password", () -> OPERATOR_PASSWORD);
+        registry.add(
+                "ledgerflow.webhooks.providers.simpay",
+                () -> SimpayWebhook.CURRENT_SECRET + "," + SimpayWebhook.PREVIOUS_SECRET);
+        registry.add("ledgerflow.webhooks.providers.otherpay", () -> SimpayWebhook.OTHERPAY_SECRET);
     }
 }
