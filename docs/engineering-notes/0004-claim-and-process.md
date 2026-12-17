@@ -84,6 +84,7 @@ The first version locked the event without comparing `attempts`. A worker whose 
 
 ## Limits
 
+- *Since LF-012, quarantined money is on a suspense account, and an operator can accept another amount. See [note 0008](0008-suspense.md). The next two points were true before.*
 - An operator cannot close a quarantined event, only requeue it. If the registered amount was wrong, a requeue ends in quarantine again. Booking such money needs the suspense account (LF-012).
 - Quarantined money is not in the ledger. The operator's list shows its total.
 - Two application instances at once have not been tested. The claims are in the database, so it should work.

@@ -29,8 +29,8 @@ Always use `backend/mvnw`, never a global `mvn`: the build needs JDK 25.
 
 ```
 backend/src/main/java/io/ledgerflow/
-  payments/   payment, state machine, webhook endpoint, inbox and its worker
-  ledger/     accounts, posting rules, journal, corrections, trial balance
+  payments/   payment, state machine, webhook endpoint, inbox and its worker, unmatched captures
+  ledger/     accounts, posting rules, journal, corrections, suspense, trial balance
   messaging/  outbox, relay, signed notifications
   audit/      operator actions
   shared/     value types that two modules need

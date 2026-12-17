@@ -42,7 +42,7 @@ I never change it. I post the exact reversal and a new entry in one transaction,
 *[Note 0007](../engineering-notes/0007-corrections.md)*
 
 **Why READ COMMITTED?**
-Every rule here depends on one row that I can lock, or on a unique key. For payouts it would not be enough: a balance is a sum over many rows, and two payouts could both see enough money. There I would lock a row per seller or use SERIALIZABLE.
+Every rule here depends on one row that I can lock, on a unique key, or on an advisory lock where the row does not exist yet. For payouts it would not be enough: a balance is a sum over many rows, and two payouts could both see enough money. There I would lock a row per seller or use SERIALIZABLE.
 *[ADR 0008](../architecture/adr/0008-use-read-committed-with-explicit-row-locks.md)*
 
 **Why is the commission not booked at capture?**
@@ -54,10 +54,11 @@ I removed each protection and looked at whether a test fails. Then independent r
 *Tables in the [engineering notes](../engineering-notes/).*
 
 **What happens to money you cannot match?**
-It is quarantined and shown to an operator with its total, also refunds and second charges. It is not in the ledger yet, and I know that this is the biggest accounting gap. The next step is a suspense account.
+It goes to a suspense account in the same transaction that quarantines the event, once for each capture and not for each webhook. When the payment is found, the money moves there. The hard part is a payment that is being registered at that moment: there is no row to lock, so I take an advisory lock on its business key. Refunds and other currencies are only listed, not booked.
+*[Note 0008](../engineering-notes/0008-suspense.md)*
 
 **What would you do before real use?**
-TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, the suspense account, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.
+TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.
 
 ## Words to avoid
 
@@ -71,9 +72,9 @@ TLS and a proxy with limits for slow clients, real accounts with roles, rate lim
 
 ## Weak points to know
 
-- Quarantined money is not in the ledger, and a quarantined event cannot be closed.
-- A wrong registered amount cannot be repaired inside the system. A wrong entry can, one payment at a time.
-- Corrections count on the day they are made. That is my assumption, not an accountant's.
+- Money that belongs to no payment stays in suspense, and a quarantined event cannot be closed.
+- If the registered amount was wrong, an operator can accept the captured one, but cannot undo that. A wrong entry can be corrected, one payment at a time.
+- Corrections and releases from suspense count on the day they are made. That is my assumption, not an accountant's.
 - One operator with one password. No roles, no rate limit.
 - Nothing has been measured: no throughput, no latency.
 - More than one application instance at the same time has not been tested.

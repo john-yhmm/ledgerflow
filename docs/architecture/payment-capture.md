@@ -20,8 +20,9 @@ sequenceDiagram
     rect rgb(235, 242, 250)
     Note over I,DB: one transaction
     I->>DB: lock event, check it is still RECEIVED
+    I->>DB: lock the reports about this payment (advisory lock)
     I->>DB: lock payment, apply state machine, update
-    I->>DB: insert journal entry and lines
+    I->>DB: insert journal entry and lines, release money from suspense
     I->>DB: insert outbox event
     I->>DB: mark event PROCESSED, COMMIT
     end
@@ -53,6 +54,12 @@ If a claim expires while its worker is still running, another worker may become 
 
 In none of these cases is the same event applied twice.
 
+## When the capture cannot be applied
+
+The event is quarantined, and in the same transaction its money is booked to suspense. The advisory lock on provider and payment id makes sure that money is not booked to suspense while another worker captures it. A lock on the payment is not enough, because an unregistered payment has no row. [ADR 0013](adr/0013-book-unmatched-captures-to-suspense.md) has the details.
+
+Locks are always taken in this order: event, reports about the payment, payment, journal.
+
 ## If the process dies
 
 | Where | State left behind | What happens next |
@@ -75,7 +82,7 @@ A connection can also die without notice, for example when a firewall drops it. 
 ## Three layers against double posting
 
 1. **Delivery.** The inbox is unique on provider, webhook id and body hash.
-2. **Business.** A second webhook id for the same capture passes layer 1. The payment row lock and the state machine stop it.
+2. **Business.** A second webhook id for the same capture passes layer 1. The locks and the state machine stop it.
 3. **Backstop.** One first capture entry per payment is a unique constraint. Reaching it means layers 1 and 2 have a bug, so the event is quarantined as `DATABASE_REJECTED`, an error is logged, and it is never ignored. Only a correction, which an operator asks for, adds further entries: see [ADR 0012](adr/0012-number-the-entries-of-a-fact.md).
 
 The body hash is in the first key on purpose. If a provider reuses an id for different content, both versions are kept and evaluated. Without it, the second would get a 200 and vanish.

@@ -14,10 +14,11 @@ Everything not listed is denied.
 | `GET /api/v1/ledger/payment-captures/{paymentId}` | no | no | yes |
 | `GET /api/v1/provider-events` | no | no | yes |
 | `POST /api/v1/provider-events/{id}/requeue` | no | no | yes, reason required, audited |
+| `POST /api/v1/provider-events/{id}/accept` | no | no | yes, reason and repeated amount required, audited |
 | `GET /api/v1/outbox-events` | no | no | yes |
 | `POST /api/v1/outbox-events/{id}/requeue` | no | no | yes, reason required, audited |
 
-There is one operator and one role. There is no way to edit a journal entry, change a payment's amount or set a payment's state through the API. An operator can have a wrong capture entry reversed and posted again, but chooses neither accounts nor amounts.
+There is one operator and one role. There is no way to edit a journal entry or to change the registered amount of a payment. An operator can capture a payment with an amount that the provider reported and that differs from the registered one, but cannot choose an amount freely. An operator can have a wrong capture entry reversed and posted again, but chooses neither accounts nor amounts.
 
 ## Database roles
 
@@ -26,8 +27,9 @@ There is one operator and one role. There is no way to edit a journal entry, cha
 | `ledger.ledger_account` | read | owns |
 | `ledger.journal_entry` | read, insert (not the posted time or the calculated columns) | owns; triggers still reject changes |
 | `ledger.journal_line` | read, insert | owns; triggers still reject changes |
-| `payments.payment` | read, insert, update of status, version and capture time | owns |
+| `payments.payment` | read, insert, update of status, version, capture time and captured amount; a trigger refuses changes after the capture | owns |
 | `payments.provider_event` | read, insert, update of processing columns | owns |
+| `payments.unmatched_capture` | read, insert, update of the release time; a trigger allows that once | owns |
 | `messaging.outbox_event` | read, insert, update of delivery columns | owns |
 | `audit.operator_action` | insert | owns |
 

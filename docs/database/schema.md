@@ -43,17 +43,17 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | Column | Meaning | Rule |
 |---|---|---|
 | `ledger_account.code` | Four-digit account code, used as the key | Never changes; posted lines refer to it |
-| `journal_entry.posting_type` | Kind of posting | Only `PAYMENT_CAPTURE` so far |
-| `journal_entry.source_id` | The business fact recorded; for a capture, the payment id | Unique together with `posting_type` and `revision` |
+| `journal_entry.posting_type` | Kind of posting | `PAYMENT_CAPTURE` or `UNMATCHED_CAPTURE` |
+| `journal_entry.source_id` | The business fact recorded: the payment, or the row in `payments.unmatched_capture` | Unique together with `posting_type` and `revision` |
 | `journal_entry.revision` | Position in the history of this fact. Odd: a posting. Even: the reversal of the entry before it. | Starts at 1, no gaps |
 | `journal_entry.is_reversal`, `previous_revision` | Calculated by PostgreSQL from `revision` | Nobody can set them |
 | `journal_entry.total_minor` | Total in satang | Above 0; debits and credits must each equal it |
-| `journal_entry.effective_at` | When the capture happened, from the provider. For a reversal, when the correction was made. | |
-| `journal_entry.accounting_date` | That time as a day in Bangkok | Not before 2026-01-01, and not before that day. A correction counts on the day it is made. |
+| `journal_entry.effective_at` | When the capture happened, from the provider. For a reversal, when it was made. For suspense without a believable time, when the webhook arrived. | |
+| `journal_entry.accounting_date` | That time as a day in Bangkok | Not before 2026-01-01, and not before that day. Corrections and releases from suspense count on the day they are made. |
 | `journal_entry.posted_at` | Database time | The application has no privilege to set it |
 | `journal_line.side` | `D` or `C` | |
 | `journal_line.amount_minor` | Amount in satang | Above 0 |
-| `journal_line.payment_id` | Which payment this line concerns | Needed later to see which payments are still open on 1100 |
+| `journal_line.payment_id` | Which payment this line concerns | NULL while the money is in suspense, and only possible on 1100 and 2900. Needed later to see which payments are still open on 1100. |
 
 ## payments
 
@@ -65,7 +65,7 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | `order_reference` | The order it pays for | Not unique: an order may need a second payment |
 | `amount_minor`, `currency` | What we expect to be captured | The application cannot update them |
 | `status` | PENDING, AUTHORIZED, FAILED or CAPTURED | Only moves to a higher rank |
-| `captured_at` | When the provider captured the money | Set exactly when `status` is CAPTURED |
+| `captured_at`, `captured_amount_minor` | When and how much the provider really captured | Set exactly when `status` is CAPTURED, and never changed again. The amount differs from `amount_minor` only if an operator accepted it. |
 | `version` | Goes up by one with each stored change | Managed by JPA |
 | `created_at` | Database time | The application cannot set it |
 
@@ -81,6 +81,16 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `status`, `reason_code`, `finished_at` | RECEIVED, PROCESSED, IGNORED or QUARANTINED, and why | A reason is required for the last two |
 | `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | Claims and retries | `attempts` never goes down |
 | `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency`, `occurred_at` | What the body says | NULL if missing, unreadable or not read yet |
+
+`unmatched_capture` is the money in suspense: one row for each capture, although several events may report it.
+
+| Columns | Meaning | Rule |
+|---|---|---|
+| `id` | The `source_id` of the suspense entry | |
+| `provider`, `provider_payment_id`, `occurred_at`, `amount_minor`, `currency` | What makes two reports the same capture | Unique together with the next column. Two missing times count as equal. Only THB. |
+| `unreadable_in_event` | The event, if the payment id could not be read | Set exactly then. Keeps two such captures apart. |
+| `created_at` | Database time | |
+| `released_at` | When the money left suspense | NULL while it is there. Never changed again. |
 
 ## messaging
 
@@ -106,13 +116,14 @@ Java protects one code path. The database protects the data from every path, inc
 - Two workers can both check "no entry exists for this payment" and both be right. Only a unique constraint makes the second insert fail.
 - An entry is written as several rows. Only a check at commit sees the finished entry.
 
-## The triggers in `ledger`
+## The triggers
 
 | Trigger | When it runs | What it does |
 |---|---|---|
 | `journal_entry_balanced`, `journal_line_balanced` | Once per inserted row, at commit or at `SET CONSTRAINTS ... IMMEDIATE` | Compares the debits and the credits of that entry with its total |
 | `journal_entry_reversal_is_mirror` | Once per inserted reversal, at the same times | Compares the reversal with the entry before it. Refuses incomplete reversals, because any writer may run the check early. |
 | `journal_entry_immutable`, `journal_line_immutable` | Once per statement, before it | Refuses update, delete and truncate |
+| `payment_captured_once`, `unmatched_capture_released_once` | Once per updated row, before it | Refuses to change what was captured, or a release |
 
 Violations have names, so code and tests can tell them apart:
 
@@ -128,6 +139,10 @@ Violations have names, so code and tests can tell them apart:
 | Date before the books open | `23514` | `journal_entry_within_books` |
 | Date before the day of the event in Bangkok | `23514` | `journal_entry_not_backdated` |
 | Payment registered twice | `23505` | `payment_one_per_provider_payment` |
+| Line without a payment on another account than 1100 and 2900 | `23514` | `journal_line_payment_known` |
+| Captured amount missing, or set without a capture | `23514` | `payment_money_when_captured` |
+| Captured payment changed | `23001` | `payment_captured_once` |
+| Release changed | `23001` | `unmatched_capture_released_once` |
 
 **What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
 
@@ -145,5 +160,7 @@ Violations have names, so code and tests can tell them apart:
 | `outbox_event` on `next_attempt_at`, only PENDING rows | The relay looking for due work |
 | `outbox_event` on `created_at`, only DEAD rows | The operator's list |
 | `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
+| `unmatched_capture` unique on what identifies a capture | One row per capture; the release; the operator's list |
+| `unmatched_capture` on `unreadable_in_event`, where it is set | The operator's list |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

@@ -636,18 +636,86 @@
       "acceptance": [
         {
           "step": "A quarantined capture with a readable amount has a suspense entry",
-          "proof": []
+          "proof": [
+            "QuarantineIT#an_event_that_retrying_cannot_repair_is_quarantined_at_once",
+            "QuarantineIT#an_event_whose_payment_never_appears_is_quarantined_after_ten_attempts",
+            "SuspenseIT#a_wrong_amount_is_booked_to_suspense_together_with_its_quarantine",
+            "SuspenseIT#a_second_capture_is_booked_to_suspense_beside_the_first_one",
+            "SuspenseIT#without_a_believable_time_the_entry_has_the_time_of_arrival"
+          ]
         },
         {
           "step": "Resolving it moves the amount from suspense to the right account",
-          "proof": []
+          "proof": [
+            "SuspenseIT#after_a_late_registration_the_money_moves_from_suspense_to_the_payment",
+            "SuspenseIT#a_second_webhook_for_the_capture_releases_the_money_as_well",
+            "SuspenseIT#reports_with_and_without_a_time_are_both_released_by_their_capture",
+            "SuspenseIT#captures_with_impossible_times_are_not_released_by_another_capture",
+            "CaptureAcceptanceIT#the_payment_is_captured_with_the_amount_that_really_arrived"
+          ]
         },
         {
           "step": "Must be finished before provider settlement",
-          "proof": []
+          "proof": [
+            "manual: 2026-12-17, LF-016 (provider settlement) depends on LF-012, and check_features.py refuses a passing feature whose dependency does not pass"
+          ]
+        },
+        {
+          "step": "Exceptions approved by the owner on 2026-12-17: captures in other currencies, captures that the database rejected, and captures whose booking fails every time have no suspense entry and stay visible with their amount",
+          "proof": [
+            "SuspenseIT#what_cannot_be_booked_in_baht_or_is_no_capture_stays_out_of_the_books",
+            "SuspenseIT#if_booking_fails_every_time_the_event_is_quarantined_without_an_entry",
+            "SuspenseIT#a_second_charge_that_could_not_be_booked_is_still_shown",
+            "SuspenseIT#the_list_shows_what_is_in_suspense_and_what_is_not",
+            "EventProcessingIT#reaching_the_last_protection_against_double_posting_is_not_hidden"
+          ]
+        },
+        {
+          "step": "A capture is booked once, however many webhooks report it, and together with the quarantine or not at all",
+          "proof": [
+            "SuspenseIT#the_same_capture_in_two_webhooks_is_booked_once",
+            "SuspenseIT#the_same_capture_in_two_webhooks_at_the_same_moment_is_booked_once",
+            "SuspenseIT#another_payment_time_or_amount_is_other_money",
+            "SuspenseIT#if_the_commit_fails_nothing_is_saved_and_the_event_is_tried_again"
+          ]
+        },
+        {
+          "step": "Money is never in suspense and with its payment at once, also when the payment is registered and captured at that moment",
+          "proof": [
+            "SuspenseIT#money_booked_while_its_payment_is_being_registered_is_not_counted_twice",
+            "SuspenseIT#money_is_not_booked_to_suspense_while_it_is_being_captured",
+            "SuspenseIT#whether_the_money_is_captured_is_decided_after_waiting",
+            "SuspenseIT#money_that_is_already_captured_is_not_booked_again"
+          ]
+        },
+        {
+          "step": "Money from suspense counts for its payment on the day of its release",
+          "proof": [
+            "SuspenseIT#after_a_late_registration_the_money_moves_from_suspense_to_the_payment",
+            "LedgerPostingIT#a_release_counts_on_one_day_even_at_midnight"
+          ]
+        },
+        {
+          "step": "An operator can accept another amount than registered by repeating it and giving a reason; it is audited, and the registered amount never changes",
+          "proof": [
+            "CaptureAcceptanceIT#the_payment_is_captured_with_the_amount_that_really_arrived",
+            "CaptureAcceptanceIT#everything_happens_in_one_transaction_and_is_audited",
+            "CaptureAcceptanceIT#another_amount_than_the_reported_one_is_refused",
+            "CaptureAcceptanceIT#amount_and_reason_are_required",
+            "CaptureAcceptanceIT#of_two_acceptances_at_the_same_moment_one_is_made",
+            "CaptureAcceptanceIT#what_was_captured_is_decided_once",
+            "CaptureAcceptanceIT#an_acceptance_is_refused_without_credentials",
+            "PaymentStorageIT#what_was_expected_and_who_did_it_cannot_be_changed"
+          ]
+        },
+        {
+          "step": "A database with payments and quarantined events can be upgraded",
+          "proof": [
+            "manual: 2026-12-17, throwaway databases: 500 payments to V15 with unchanged lines and amounts, 30000 unmatched captures to V16, and quarantined events of the old version requeued, released and accepted through the API"
+          ]
         }
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "LF-013",
@@ -898,7 +966,8 @@
       "priority": 2,
       "description": "An operator can close a quarantined event that will never be processed, with a reason.",
       "dependencies": [
-        "LF-006"
+        "LF-006",
+        "LF-012"
       ],
       "acceptance": [
         {
@@ -911,6 +980,10 @@
         },
         {
           "step": "Closing an event that carries captured money asks for an explicit confirmation of its amount",
+          "proof": []
+        },
+        {
+          "step": "Closing an event whose money is in suspense also takes that money out of suspense",
           "proof": []
         }
       ],

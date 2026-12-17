@@ -20,10 +20,14 @@
 | Satang | The minor unit of the Thai baht. 100 satang = THB 1.00. All amounts are stored in satang. |
 | Journal entry | One financial event, recorded as two or more lines whose debits equal their credits. |
 | Posting | Writing a journal entry. A posted entry never changes. |
-| Reversal | An entry with the same lines as a wrong one and the sides exchanged. Together they move nothing. |
+| Suspense | Account 2900, for money we hold without knowing for whom. |
+| Unmatched capture | A capture the provider reported and that fits no payment we know. Its money is in suspense. |
+| Release | Moving money from suspense to its payment, once that is known. |
+| Accept | An operator's decision that a capture belongs to its payment although the amount differs. |
+| Reversal | An entry with the same lines as an earlier one and the sides exchanged. Together they move nothing. Used for corrections and releases. |
 | Revision | The position of an entry in the history of one fact: 1 posting, 2 its reversal, 3 the new posting. |
-| Effective time | When the money event happened, according to the provider. For a reversal, when the correction was made. |
+| Effective time | When the money event happened, according to the provider. For a reversal, when it was made. For money in suspense without a believable time, when we heard about it. |
 | Posted time | When we wrote the entry, according to the database clock. |
-| Accounting date | The calendar day in Bangkok on which the entry counts. For a correction, the day it is made. |
+| Accounting date | The calendar day in Bangkok on which the entry counts. For a correction or a release, the day it is made. |
 | Trial balance | Total debits and credits per account. The two grand totals must be equal. |
 | Correlation id | An id we create for each stored webhook, and for each correction, and copy to everything it causes. |

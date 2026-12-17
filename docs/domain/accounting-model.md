@@ -1,6 +1,6 @@
 # Accounting model
 
-**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Only entry 1 and its correction (7) are implemented. The others are here to show that entry 1 leads somewhere sensible.
+**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Entry 1, its correction (7) and the suspense account (8) are implemented. The others are here to show that entry 1 leads somewhere sensible.
 
 ## Accounts
 
@@ -13,7 +13,7 @@
 | 2200 | Seller payable | Liability | |
 | 2300 | Output VAT | Liability | |
 | 2400 | Payouts in transit | Liability | |
-| 2900 | Unmatched receipts (suspense) | Liability | |
+| 2900 | Unmatched receipts (suspense) | Liability | yes |
 | 4100 | Commission revenue | Revenue | |
 | 5100 | Provider fees | Expense | |
 
@@ -35,6 +35,7 @@ One order of THB 1,000.00. Commission 10%. VAT 7% on the commission. Provider fe
 | 5b | Payout confirmed | 2400 893.00 | 1000 893.00 | The cash is gone. |
 | 6 | Refund before fulfilment | 2100 1,000.00 | 1100 1,000.00 | Undoes entry 1. Revenue and VAT were never touched. |
 | 7 | Correction | exact reversal of the wrong entry | | Then a new, correct entry. Posted rows are never edited. |
+| 8 | Capture we cannot match | 1100 1,000.00 | 2900 1,000.00 | The provider owes us the money all the same, but nobody knows yet whom we hold it for. |
 
 **Check after 1 to 5:** the bank holds 67.94. Our margin is 100.00 − 36.50 = 63.50, and we still owe 7.00 − 2.56 = 4.44 net VAT. 63.50 + 4.44 = 67.94.
 
@@ -52,7 +53,9 @@ The strongest objection is: "If paying you settles the customer's debt, you owe 
 | The commission service is performed at fulfilment | Assumed |
 | Output VAT on the commission arises at fulfilment | **Weak.** VAT on services generally arises on payment, or earlier if the tax invoice is issued or the service is used first ([Revenue Department](https://www.rd.go.th/english/37719.html)). Here the commission is taken out of funds we already hold. Needs a Thai accountant. |
 | The marketplace is VAT-registered and reclaims input VAT | Assumed |
-| One full capture per payment | Design limit of this milestone |
+| One capture per payment. Its amount may differ from the registered one if an operator accepts that. | Design limit |
+| Money we cannot match is a liability from the first day | Assumed |
+| Money from suspense counts for its payment on the day it is released, also in a later month or year | Assumed. A question for an accountant, like the day of a correction. |
 | No withholding tax | Simplification |
 | The books open on 1 January 2026 | Invented for this project. Earlier dates are refused as mistakes. |
 | A correction counts on the day it is made, also when the mistake is from an earlier month or year | Assumed. Whether a material mistake may be handled this way is a question for an accountant. |
@@ -75,8 +78,8 @@ The first milestone calculates nothing, so it contains no rounding code.
 
 ## Times and dates
 
-- **Effective time** comes from the provider's event, never from the time of delivery. An event without it, with one in the future, or with one before the books open is quarantined.
-- **Accounting date** is the effective time as a calendar day in Bangkok. Corrections are the exception, see below. 03:00 on 1 February in Bangkok is still 31 January in UTC; using UTC would put the payment in the wrong month.
+- **Effective time** comes from the provider's event. An event without it, with one in the future, or with one before the books open is quarantined. Only its suspense entry then has the time of arrival, because an entry needs some time.
+- **Accounting date** is the effective time as a calendar day in Bangkok. Corrections and releases from suspense are the exceptions, see below. 03:00 on 1 February in Bangkok is still 31 January in UTC; using UTC would put the payment in the wrong month.
 - **Posted time** is set by the database.
 
 Closing a period is not implemented. When it is, late events will count on the first open day, which is why the accounting date is stored and not calculated on read.
@@ -89,21 +92,26 @@ A wrong entry is reversed exactly and posted again. The entries of one business 
 - **Both new entries count on the day of the correction.** What was reported for a past day stays true. The new entry keeps the time of the capture as its effective time, and the reversal has the time of the correction.
 - **Two exceptions:** a reversal never counts before the entry it reverses, and a posting never before its event. They matter when the wrong entry lies in the future, or around midnight.
 - **A wrong accounting day alone cannot be corrected,** because the new entry would count today.
-- The total debits and credits of an account grow with each correction. Only the balance says how much money there is.
+- The total debits and credits of an account grow with each correction and each release from suspense. Only the balance says how much money there is.
 
-`source_id` is the smallest business fact, here the payment whose capture is being recorded. It is never the webhook.
+`source_id` is the smallest business fact: the payment whose capture is being recorded, or the unmatched capture. It is never the webhook.
 
-## Money we know about but have not posted
+## Money we cannot match
 
-These captures are **not** in the ledger, although the provider may really hold the money:
+A capture that fits no payment is booked to 2900 in the transaction that quarantines its event: another amount than registered, a second charge, a payment nobody registered, a report without a believable time or a readable payment id. [ADR 0013](../architecture/adr/0013-book-unmatched-captures-to-suspense.md) explains the decision.
+
+- **Once per capture, however many webhooks report it.** Reports mean the same capture if provider, payment id, time, amount and currency are equal. A missing time matches any time.
+- **It leaves suspense when its capture is applied,** after a late registration or when an operator accepts the amount. The suspense entry is reversed and the capture posted, both on that day. On the day of the capture, 1100 would count twice for the days in between.
+- **When in doubt, too much is in suspense.** While anything is on 2900, 1100 can be too high: a report with and one without a time may mean the same money.
+- **The registered amount never changes.** The payment stores the captured amount beside it. That one is in the books and is told to the merchant.
+
+These amounts are still **not** in the ledger:
 
 | Case | Where it is visible |
 |---|---|
-| Another amount or currency than registered | Quarantine list and its total |
-| A second capture of the same payment | Quarantine list and its total |
-| A capture we cannot read completely | Quarantine list; in the total only if the amount is readable |
-| A refund or another type with an amount that we do not support | Quarantine list, not in the total, because its direction is unknown |
-| A capture whose payment is not registered yet | Nowhere for up to about 31 minutes, except in the age of the oldest waiting event; then in quarantine |
+| A capture in another currency | Quarantine list, `capturesNotInLedger`. There are only THB accounts. |
+| A capture the database rejected (a bug), or whose booking failed every time | Quarantine list, `capturesNotInLedger` |
+| A capture without a readable amount | Quarantine list, `unclear` |
+| A refund or another type with an amount that we do not support | Quarantine list, `unclear`, because its direction is unknown |
+| A capture whose payment is not registered yet | Nowhere for up to about 31 minutes, except in the age of the oldest waiting event; then in suspense |
 | Two captures with the same amount **and** the same time | Nowhere. The contract has no capture id, so they look like one. Ask a real provider for one. |
-
-The trial balance still balances, so it cannot reveal the gap. Posting them to 2900 must come before provider settlement is built; otherwise entry 4 would credit 1100 with money that was never debited.

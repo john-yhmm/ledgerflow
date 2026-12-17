@@ -27,7 +27,7 @@ The signature is HMAC-SHA256 over the bytes `<id>.<timestamp>.<body>`. The key i
 | Field | Rule |
 |---|---|
 | `type` | `payment.authorized`, `payment.failed` or `payment.captured`. Another type is stored and ignored. If it carries `data.amountMinor`, it is put aside for an operator, because it may move money. |
-| `timestamp` | When the event happened, with a UTC offset. Not the time of delivery. **The same event always has the same time.** A second capture of a payment at another time counts as a second charge. Not before 2026. |
+| `timestamp` | When the event happened, with a UTC offset. Not the time of delivery. **The same event always has the same time.** A capture of a payment at another time counts as another charge, also if the time cannot be true. Not before 2026. |
 | `data.paymentId` | The provider payment id used at registration |
 | `data.amountMinor` | Whole satang. Required for `payment.captured`. |
 | `data.currency` | Required for `payment.captured` |
@@ -61,7 +61,7 @@ A 200 does not mean that the content made sense. Content is checked later, and p
 }
 ```
 
-`timestamp` is the time of the capture. `paymentId` is LedgerFlow's own id, not the provider's.
+`timestamp` is the time of the capture. `amountMinor` is what was really captured. It differs from the registered amount if an operator accepted that; nothing else in the message points it out. `paymentId` is LedgerFlow's own id, not the provider's.
 
 What the merchant has to do:
 

@@ -18,7 +18,7 @@ No alerting is set up. These are the numbers to alert on.
 
 ## Events are quarantined
 
-Money may be involved that is **not in the ledger**. Look at the list:
+Their captured money is usually in the books, on account 2900, until somebody finds out whose it is. Look at the list:
 
 ```bash
 ./scripts/api.sh GET '/api/v1/provider-events?status=QUARANTINED' | jq
@@ -27,14 +27,16 @@ Money may be involved that is **not in the ledger**. Look at the list:
 | Field | Meaning |
 |---|---|
 | `count` | All quarantined events. The list shows 100; add `&offset=100` for the next ones. |
-| `capturesNotInLedger` | Captured money we have not posted, for each currency. Repetitions are counted once, and captures that were posted later are left out. |
+| `capturesInSuspense` | Captured money on account 2900. Each capture is counted once, however many events report it. |
+| `capturesNotInLedger` | Captured money that is **not** in the books, for each currency. Normally only other currencies than THB. Anything in THB means that booking failed, a bug, or an event from before the suspense account: requeue it, except for `DATABASE_REJECTED`. |
 | `unclear` | Events that may also be about money but are not in that sum |
-| `events[].paymentStatus` | The state of the payment now. CAPTURED often means that the problem has been solved by a later event. |
+| `events[].paymentStatus`, `inSuspense` | CAPTURED and not in suspense: the problem has been solved by another event. CAPTURED and in suspense: this is other money. |
+| `events[].registeredAmountMinor`, `reportedAmountMinor` | What we expected and what the provider says |
 
 | `reasonCode` | Meaning | What to do |
 |---|---|---|
-| `AMOUNT_MISMATCH` | The provider captured another amount or currency than we registered | Find out which one is right. The registered amount cannot be changed, so a requeue ends here again. Book it outside LedgerFlow until the suspense account exists (LF-012). |
-| `SECOND_CAPTURE` | The provider reports another capture of a payment that is already captured, at another time | Compare both times with the provider. The customer may have been charged twice and may need a refund. |
+| `AMOUNT_MISMATCH` | The provider captured another amount or currency than we registered | Find out which one is right. If the provider is right, [accept the amount](#accept-another-amount). The registered amount cannot be changed, so a requeue ends here again. |
+| `SECOND_CAPTURE` | The provider reports another capture of a payment that is already captured, at another time | Compare both times with the provider. The customer may have been charged twice and may need a refund. The money stays in suspense until LF-025. |
 | `TYPE_NOT_SUPPORTED` | An event we cannot book, with an amount. A refund, for example. | The ledger does not contain it. Book it outside LedgerFlow. |
 | `ATTEMPTS_EXHAUSTED`, `lastError` is `PAYMENT_NOT_REGISTERED` | Nobody registered this payment | Register it, then requeue |
 | `ATTEMPTS_EXHAUSTED`, other or no `lastError` | The same technical problem ten times, or an event that kills the process | Read the logs for its correlation id. Fix the cause, then requeue. |
@@ -48,6 +50,29 @@ Requeue with a reason. It is stored together with your name:
 ```
 
 An event cannot be closed without processing it. That is a known gap (LF-025).
+
+### Accept another amount
+
+Only if the provider really captured that amount **for this payment**. This cannot be undone.
+
+1. Compare `reportedAmountMinor` with `registeredAmountMinor`, and ask the provider or the merchant why they differ.
+2. Repeat the reported amount and give the reason:
+
+   ```bash
+   ./scripts/api.sh POST /api/v1/provider-events/EVENT_ID/accept '{"amountMinor": 90000, "reason": "the customer used a voucher"}'
+   ```
+
+The payment is then CAPTURED with that amount, the money leaves suspense, and the merchant is told the captured amount.
+
+| Answer | Meaning |
+|---|---|
+| 204 | Accepted |
+| 409 `AMOUNT_NOT_CONFIRMED` | The provider reported another amount than you wrote |
+| 409 `PAYMENT_ALREADY_CAPTURED` | Another report was applied first. This is other money and stays in suspense. |
+| 409 `EVENT_CANNOT_BE_ACCEPTED` | Not an `AMOUNT_MISMATCH` in THB. If it is one, it was stored by an older version without its time: requeue it first. |
+| 409 `EVENT_NOT_QUARANTINED` | Somebody requeued or accepted it already |
+
+Other events about the same capture stay in the list. Requeue them; they are recognised as repetitions.
 
 ## Events are not processed
 
@@ -100,7 +125,7 @@ To replace a secret without rejecting webhooks, follow the [webhook contract](..
 
 ## Follow one payment
 
-Each stored webhook has a correlation id. It is in the inbox row, the first journal entry, the outbox event and the log lines. A correction has an id of its own:
+Each stored webhook has a correlation id. It is in the inbox row, the journal entries it caused, the outbox event and the log lines. A correction has an id of its own:
 
 ```bash
 docker compose exec postgres psql --username=ledgerflow_app ledgerflow -c \
@@ -144,12 +169,13 @@ The correction counts today, also if the mistake is from last month.
 ./scripts/api.sh GET /api/v1/ledger/trial-balance | jq
 ```
 
-`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. They grow with each correction, so use `balanceMinor` to see how much money there is. That alone does not prove that the books are right: a missing capture leaves them equal as well.
+`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. They grow with each correction and each release from suspense, so use `balanceMinor` to see how much money there is. That alone does not prove that the books are right: a missing capture leaves them equal as well.
 
-To compare with the provider, take account 1100 and add `capturesNotInLedger` for THB. Three things make the comparison rough:
+To compare with the provider, take account 1100 and add `capturesNotInLedger` for THB. Money in suspense is already part of 1100. Four things make the comparison rough:
 
 - 1100 is the amount **before** provider fees. The provider's statement shows it after fees.
 - Events counted in `unclear` are not included.
+- While anything is in suspense, 1100 can be too high: a report with and one without a time may mean the same money.
 - Captures still waiting for their payment are in neither number.
 
 Real reconciliation is a separate feature (LF-017).

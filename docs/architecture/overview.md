@@ -24,8 +24,8 @@ flowchart LR
 
 | Module | Owns | Schema |
 |---|---|---|
-| `payments` | Payment, state machine, webhook endpoint, inbox and its worker, request to correct an entry | `payments` |
-| `ledger` | Accounts, posting rules, journal, reversals, trial balance | `ledger` |
+| `payments` | Payment, state machine, webhook endpoint, inbox and its worker, unmatched captures, decisions of the operator about them | `payments` |
+| `ledger` | Accounts, posting rules, journal, reversals, suspense account, trial balance | `ledger` |
 | `messaging` | Outbox, relay, notification signing and sending | `messaging` |
 | `audit` | Operator actions: who, what, why, when | `audit` |
 | `shared` | Small value types that at least two modules need: `Money`, `WebhookSecret`, `Backoff` | none |

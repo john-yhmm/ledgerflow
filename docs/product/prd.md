@@ -12,7 +12,7 @@ LedgerFlow is a simulation built to study and demonstrate that problem. It uses 
 
 | User | Needs |
 |---|---|
-| Operator | See what happened to a payment, find money that could not be processed, retry it with a recorded reason |
+| Operator | See what happened to a payment, find money that could not be processed, retry it or accept another amount with a recorded reason |
 | Payment provider (simulated) | A webhook endpoint that acknowledges only what it has stored |
 | Merchant system (simulated) | A signed notification when a payment is captured |
 
@@ -34,6 +34,8 @@ LedgerFlow is a simulation built to study and demonstrate that problem. It uses 
 | ID | Requirement |
 |---|---|
 | F9 | An operator can have a wrong capture entry reversed and posted again, with a reason, and can read the whole history of the entry |
+| F10 | Captured money that cannot be matched is in the books at once, on a suspense account, and moves to its payment when it is matched |
+| F11 | An operator can accept a capture whose amount differs from the registered one, with a reason. The registered amount stays as it was. |
 
 ## Non-functional requirements
 

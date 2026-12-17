@@ -38,9 +38,11 @@ For each protection, the test has been seen to fail with the protection removed.
 - Every entry balances and equals its total.
 - Every current capture entry has exactly one debit on 1100 and one credit on 2100. An entry is current if nothing has reversed it.
 - The entries of a fact are numbered without gaps, and an entry and its reversal cancel out.
-- There are exactly as many reversals as the test declared. A test that declares nothing expects none.
-- A payment is CAPTURED exactly when it has one current capture entry and one outbox event, with the same amount and time. The accounting date is checked for first postings; corrections have tests of their own.
-- The balances of 1100 and 2100 equal the literal number the test declared.
+- Every current suspense entry has one debit on 1100 and one credit on 2900, names no payment, and belongs to one open row in `unmatched_capture`.
+- There are exactly as many corrections and releases from suspense as the test declared. A test that declares nothing expects none.
+- A payment is captured with another amount than registered only if an operator accepted exactly that report.
+- A payment is CAPTURED exactly when it has one current capture entry and one outbox event, with the same amount and time. The accounting date is checked for first postings, also for those that came from suspense; corrections have tests of their own.
+- The balances of 1100, 2100 and 2900 equal the literal numbers the test declared.
 
 The last check matters most. The others compare the system with itself, so they would all pass on a system that does nothing or that swaps the two accounts. A separate test corrupts data on purpose to show that each check can fail.
 
@@ -51,8 +53,14 @@ The last check matters most. The others compare the system with itself, so they 
 | Same webhook twice, one after the other or at once | One inbox row, one entry |
 | Second webhook id for the same capture | One entry, second event IGNORED |
 | Any order of authorized, failed, captured | CAPTURED, one entry |
-| Amount or currency differs | QUARANTINED, no entry |
-| Second capture of a payment at another time | One entry, second event QUARANTINED |
+| Amount differs | QUARANTINED, one suspense entry |
+| Currency differs | QUARANTINED, no entry, shown as not in the ledger |
+| The same unmatched capture in two webhooks | One suspense entry |
+| Unmatched capture, registered late | Released and captured, 2900 is empty again |
+| Payment registered and captured while its money goes to suspense | The money is booked once |
+| Booking to suspense fails every time | QUARANTINED, no entry, shown as not in the ledger |
+| Another amount accepted; repeated; two at once | One capture with that amount, 409 for the others |
+| Second capture of a payment at another time | One capture entry, second event QUARANTINED, its money in suspense |
 | Same payment id at another provider | The other provider's payment is not touched |
 | Unreadable JSON, decimal amount, missing or future time | QUARANTINED |
 | Webhook before the payment is registered | Retried, then captured |

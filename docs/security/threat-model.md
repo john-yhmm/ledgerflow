@@ -34,18 +34,19 @@ flowchart LR
 
 | Threat | Control | What remains |
 |---|---|---|
-| Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge |
+| Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge. A forged capture creates entries on 1100 and 2900 without a registered payment, and nothing can remove them yet (LF-025). It reaches 2100 only with a payment of that amount, or if an operator accepts it. |
+| Flood of signed captures | One entry per capture; the list reads them through indexes | The suspense account and the list fill up. No limit per provider. |
 | Replayed webhook | Five-minute window, then the inbox key | None known |
 | Header tricks (repeated or malformed headers) | Each header exactly once, in a strict format | |
 | Our own notification sent back to us as a provider webhook | Separate secrets for the two directions | Nothing checks that they differ; `init.sh` generates them separately |
 | One provider's message sent to another provider's path | Each provider has its own secrets; sharing one stops start-up | |
 | Very large body | JSON only; at most 64 KB is read; file uploads are switched off | Slow clients can hold connections. Needs a proxy. |
 | Wrong amount through lenient parsing | Decimals, strings and duplicate keys are rejected | |
-| Wrong amount through a wrong unit | Comparison with the registered amount | The same mistake on both sides |
+| Wrong amount through a wrong unit | Comparison with the registered amount. An operator can accept another one: the list shows both, the amount has to be repeated, reason and audit row. | The same mistake on both sides. An operator who accepts a wrong or forged amount: there is no second approval and no way back. |
 | Application tricked into calling another address | The merchant URL comes from the configuration only; redirects are not followed | Whoever controls the configuration |
 | Merchant that answers slowly or without end | Time limits for connecting and for the whole answer; the content is not used | One slow merchant delays its own notifications |
 | Posted entries changed | Role privileges and triggers | The owner role can still do it. On a developer's machine its password is in `.env`, which the application's own OS user can read. A compromised application could therefore find it. A real deployment must keep that password elsewhere. |
-| Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it. It could also reverse a real entry, without an audit row. |
+| Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it. It could also reverse a real entry, mark money as released, or capture a payment with a false amount, without an audit row. |
 | Correction used to change the books | The entry is worked out from the payment; a correct entry is refused; reason and audit row in the same transaction | The running release decides what is correct. A faulty one can replace a right entry with a wrong one. |
 | Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
 | Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
@@ -57,7 +58,7 @@ flowchart LR
 | Item | When |
 |---|---|
 | Accounts, roles, per-object authorization, tenant isolation | With sellers. One operator has nothing to be isolated from. |
-| Two-person approval for requeue, corrections and payouts | With payouts |
+| Two-person approval for requeue, corrections, accepted amounts and payouts | With payouts |
 | Rate limiting, TLS, protection from slow clients | Before any exposure beyond the local machine, at a proxy |
 | Reconciliation | After settlement |
 | Secrets manager, encryption of stored payloads | Before real data, which is out of scope |
@@ -70,4 +71,4 @@ Claude Code works on this repository. Its settings ask before a push and deny re
 
 ## Security tests
 
-Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; refusal to start with excessive privileges.
+Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; changes to what was captured; refusal to start with excessive privileges.

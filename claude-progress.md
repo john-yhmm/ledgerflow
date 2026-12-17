@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `main`, with LF-011 merged on 2026-12-17. `git status` shows whether it has been pushed. |
-| Features passing | 11 of 25 (LF-001 to LF-011) |
-| Application | First milestone (webhook to ledger to signed notification), and correction of wrong entries |
-| CI | Last checked: green at `3496607`, before LF-011. Check it again after the push. |
-| Next task | LF-012 (suspense account) |
+| Branch | `feat/suspense-account`, local only. `main` is pushed up to `59c6b87`. |
+| Features passing | 12 of 25 (LF-001 to LF-012) |
+| Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, and the suspense account |
+| CI | Green for `main` at `59c6b87`, with LF-011: [run 50022748514](https://github.com/john-yhmm/ledgerflow/actions/runs/50022748514). Has not seen this branch. |
+| Next task | Merge this branch (owner), then LF-025 (closing a quarantined event) |
 
 ### Open questions for the owner
 
@@ -23,10 +23,40 @@ Newest first. Only results that were produced by running something are listed as
 
 ### Known problems
 
-- Quarantined money is not in the ledger (LF-012), and a quarantined event cannot be closed (LF-025).
+- Money that belongs to no payment stays in suspense, and a quarantined event cannot be closed (LF-025).
+- An accepted amount cannot be undone. Other currencies than THB are not booked.
 - Corrections work for one payment at a time. An entry whose only mistake is its accounting day cannot be corrected.
 - When the database is slow or refuses a lock, operator endpoints answer with a plain 500 without a stable code. Only the webhook endpoint answers 503.
 - Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-17: suspense account (LF-012)
+
+**Done**
+- `V13` to `V16`: account 2900, unmatched captures, captured amount beside the registered one, decisions that are made once.
+- Captures that fit no payment are booked in the transaction of their quarantine, once per capture, and released when they are matched.
+- `POST /api/v1/provider-events/{id}/accept`. The quarantine list shows what is in suspense and the registered amount.
+- Four read-only reviewers. No blocker. Three of them found that an impossible time was treated like a missing one. Details: [note 0008](docs/engineering-notes/0008-suspense.md), [ADR 0013](docs/architecture/adr/0013-book-unmatched-captures-to-suspense.md).
+
+**Decided by the owner with the plan**
+- Money from suspense counts on the day of its release. This is an exception to the accounting date rule of LF-002.
+- Other currencies and captures that the database rejected are not booked. LF-012 names this in a step of its own; its three original steps are unchanged.
+- An operator can accept another amount than registered.
+
+**Different from the plan**
+- The plan said that a capture also releases entries without a *usable* time. Now only a *missing* time is released that way, because the review showed that money could leave the books otherwise.
+- LF-006 says "without an entry" for wrong amounts and times. That means a capture entry; LF-012 adds the suspense entry. The text of LF-006 is unchanged.
+- LF-025 got one more step: closing an event also takes its money out of suspense.
+
+**Changed tests**
+- About 20 tests expected an empty ledger after a quarantine. They name the amount in suspense now. `LedgerOracle` expects nothing in suspense unless a test says so.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 160 unit tests and 471 database tests.
+- 74 changes to the code and migrations, one at a time: 73 noticed, 1 makes no difference (explained in the note).
+- Upgrades of populated throwaway databases, and the whole way through the API by hand, before the review fixes.
+
+**Needs action on existing checkouts**
+- Stop the application, run `./scripts/migrate.sh`, start the new version. Then requeue the events that were quarantined before, so that their money is booked.
 
 ## 2026-12-17: correction of wrong entries (LF-011)
 
