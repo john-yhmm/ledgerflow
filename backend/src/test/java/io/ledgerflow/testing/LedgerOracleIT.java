@@ -92,6 +92,74 @@ class LedgerOracleIT extends DatabaseTest {
     }
 
     @Test
+    void accepts_a_wrong_entry_that_was_reversed_and_posted_again() throws SQLException {
+        correctTheCapture();
+        assertThatCode(() -> LedgerOracle.check(superuser, 100_000)).doesNotThrowAnyException();
+        assertThatCode(() -> LedgerOracle.checkCorrections(superuser, 1)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void notices_a_correction_that_the_test_did_not_declare() throws SQLException {
+        correctTheCapture();
+        assertThatThrownBy(() -> LedgerOracle.checkCorrections(superuser, 0)).hasMessageContaining("reversals");
+    }
+
+    @Test
+    void notices_a_reversal_without_a_new_entry() throws SQLException {
+        correctTheCapture();
+        run(
+                "DELETE FROM ledger.journal_line WHERE entry_id IN (SELECT id FROM ledger.journal_entry WHERE revision = 3)");
+        run("DELETE FROM ledger.journal_entry WHERE revision = 3");
+        assertRejected("captured amounts in the journal");
+    }
+
+    @Test
+    void notices_a_new_entry_without_a_reversal() throws SQLException {
+        correctTheCapture();
+        run(
+                "DELETE FROM ledger.journal_line WHERE entry_id IN (SELECT id FROM ledger.journal_entry WHERE revision = 2)");
+        run("DELETE FROM ledger.journal_entry WHERE revision = 2");
+        assertRejected("numbered 1, 2, 3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "UPDATE ledger.journal_line SET side = CASE side WHEN 'D' THEN 'C' ELSE 'D' END",
+                "UPDATE ledger.journal_line SET payment_id = gen_random_uuid()",
+                "UPDATE ledger.journal_line SET account_code = '1100'"
+            })
+    void notices_a_reversal_that_is_no_mirror(String damage) throws SQLException {
+        correctTheCapture();
+        run(damage + " WHERE entry_id IN (SELECT id FROM ledger.journal_entry WHERE revision = 2)");
+        assertRejected("do not cancel out");
+    }
+
+    /** Debit and credit of the first entry are swapped, then reversed, then posted correctly. */
+    private void correctTheCapture() throws SQLException {
+        run("UPDATE ledger.journal_line SET side = CASE side WHEN 'D' THEN 'C' ELSE 'D' END");
+        for (var revision : new int[] {2, 3}) {
+            run("""
+                    WITH entry AS (
+                        INSERT INTO ledger.journal_entry (id, posting_type, source_id, currency, total_minor, effective_at,
+                                                          accounting_date, correlation_id, revision)
+                        VALUES (gen_random_uuid(), 'PAYMENT_CAPTURE', '%s', 'THB', 100000, '2026-12-01T10:00+07',
+                                '2026-12-17', gen_random_uuid(), %d)
+                        RETURNING id, source_id)
+                    INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
+                    SELECT id, 1, '1100', 'D', 100000, source_id FROM entry
+                    UNION ALL SELECT id, 2, '2100', 'C', 100000, source_id FROM entry""".formatted(PAYMENT, revision));
+        }
+    }
+
+    @Test
+    void accepts_a_corrected_payment_whose_new_entry_counts_on_a_later_day() throws SQLException {
+        storePaymentAndEvent();
+        correctTheCapture();
+        assertThatCode(() -> LedgerOracle.checkPayments(superuser)).doesNotThrowAnyException();
+    }
+
+    @Test
     void accepts_a_captured_payment_with_its_entry_and_event() throws SQLException {
         storePaymentAndEvent();
         assertThatCode(() -> LedgerOracle.checkPayments(superuser)).doesNotThrowAnyException();

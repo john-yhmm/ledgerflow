@@ -18,16 +18,27 @@ final class JournalRows {
     }
 
     UUID entry(long total, UUID payment) throws SQLException {
+        return entry(total, payment, 1);
+    }
+
+    UUID entry(long total, UUID payment, int revision) throws SQLException {
+        return entry(total, payment, revision, "THB");
+    }
+
+    UUID entry(long total, UUID payment, int revision, String currency) throws SQLException {
         var id = UUID.randomUUID();
         try (var insert = connection.prepareStatement("""
                 INSERT INTO ledger.journal_entry
-                    (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id)
-                VALUES (?, 'PAYMENT_CAPTURE', ?, 'THB', ?, '2026-12-01T10:00:00+07:00', '2026-12-01', ?)
+                    (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id,
+                     revision)
+                VALUES (?, 'PAYMENT_CAPTURE', ?, ?, ?, '2026-12-01T10:00:00+07:00', '2026-12-01', ?, ?)
                 """)) {
             insert.setObject(1, id);
             insert.setObject(2, payment);
-            insert.setLong(3, total);
-            insert.setObject(4, UUID.randomUUID());
+            insert.setString(3, currency);
+            insert.setLong(4, total);
+            insert.setObject(5, UUID.randomUUID());
+            insert.setInt(6, revision);
             insert.executeUpdate();
         }
         return id;
@@ -59,11 +70,36 @@ final class JournalRows {
         }
     }
 
+    void lineForAnotherPayment(UUID entry, int number, String account, String side, long amount) throws SQLException {
+        try (var insert = connection.prepareStatement("""
+                INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
+                VALUES (?, ?, ?, ?, ?, gen_random_uuid())""")) {
+            insert.setObject(1, entry);
+            insert.setInt(2, number);
+            insert.setString(3, account);
+            insert.setString(4, side);
+            insert.setLong(5, amount);
+            insert.executeUpdate();
+        }
+    }
+
     /** A correct capture entry. */
     UUID capture(long amount) throws SQLException {
-        var entry = entry(amount);
+        return capture(amount, UUID.randomUUID(), 1);
+    }
+
+    UUID capture(long amount, UUID payment, int revision) throws SQLException {
+        var entry = entry(amount, payment, revision);
         line(entry, 1, "1100", "D", amount);
         line(entry, 2, "2100", "C", amount);
+        return entry;
+    }
+
+    /** The exact opposite of {@link #capture}. */
+    UUID reversal(long amount, UUID payment, int revision) throws SQLException {
+        var entry = entry(amount, payment, revision);
+        line(entry, 1, "1100", "C", amount);
+        line(entry, 2, "2100", "D", amount);
         return entry;
     }
 }

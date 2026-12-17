@@ -27,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class JournalConstraintsIT extends DatabaseTest {
 
     private static final Rejection UNBALANCED = new Rejection(CHECK_VIOLATION, "journal_entry_balanced");
+    private static final Rejection NO_MIRROR = new Rejection(CHECK_VIOLATION, "journal_entry_reversal_is_mirror");
 
     @FunctionalInterface
     interface Work {
@@ -149,10 +150,133 @@ class JournalConstraintsIT extends DatabaseTest {
                 .isEqualTo(new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact"));
     }
 
+    @ParameterizedTest
+    @EnumSource(names = {"APP", "OWNER"})
+    void an_entry_can_be_reversed_and_posted_again_as_often_as_needed(Role role) throws SQLException {
+        var payment = UUID.randomUUID();
+        commit(role, journal -> journal.capture(100_000, payment, 1));
+        commit(role, journal -> {
+            journal.reversal(100_000, payment, 2);
+            journal.capture(100_000, payment, 3);
+        });
+        commit(role, journal -> journal.reversal(100_000, payment, 4));
+        commit(role, journal -> journal.capture(100_000, payment, 5));
+
+        expectCapturesWithoutPayments(100_000);
+        expectCorrections(2);
+    }
+
+    @ParameterizedTest(name = "{0}, as {1}")
+    @MethodSource("impossibleHistories")
+    void revisions_cannot_repeat_or_leave_a_gap(String description, Role role, Work work, Rejection reason) {
+        assertThat(Rejection.of(() -> commit(role, work))).isEqualTo(reason);
+    }
+
+    static Stream<Arguments> impossibleHistories() {
+        var repeated = new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact");
+        var gap = new Rejection(FOREIGN_KEY_VIOLATION, "journal_entry_follows_previous");
+        var notCounting = new Rejection(CHECK_VIOLATION, "journal_entry_revision_positive");
+        var payment = UUID.randomUUID();
+        return Stream.of(
+                        Arguments.of("a second reversal", repeated, (Work) journal -> {
+                            journal.capture(100_000, payment, 1);
+                            journal.reversal(100_000, payment, 2);
+                            journal.reversal(100_000, payment, 2);
+                        }),
+                        Arguments.of("a second new entry", repeated, (Work) journal -> {
+                            journal.capture(100_000, payment, 1);
+                            journal.reversal(100_000, payment, 2);
+                            journal.capture(100_000, payment, 3);
+                            journal.capture(100_000, payment, 3);
+                        }),
+                        Arguments.of("a new entry without a reversal", gap, (Work) journal -> {
+                            journal.capture(100_000, payment, 1);
+                            journal.capture(100_000, payment, 3);
+                        }),
+                        Arguments.of(
+                                "a reversal of nothing", gap, (Work) journal -> journal.reversal(100_000, payment, 2)),
+                        Arguments.of("a reversal of another payment's entry", gap, (Work) journal -> {
+                            journal.capture(100_000, UUID.randomUUID(), 1);
+                            journal.reversal(100_000, payment, 2);
+                        }),
+                        Arguments.of("revision 0", notCounting, (Work) journal -> journal.capture(100_000, payment, 0)),
+                        Arguments.of(
+                                "revision -1", notCounting, (Work) journal -> journal.capture(100_000, payment, -1)))
+                .flatMap(history -> Stream.of(Role.APP, Role.OWNER)
+                        .map(role -> Arguments.of(history.get()[0], role, history.get()[2], history.get()[1])));
+    }
+
+    /** All of these are balanced, so only the comparison with the reversed entry can refuse them. */
+    @ParameterizedTest(name = "{0}, as {1}")
+    @MethodSource("reversalsThatAreNoMirror")
+    void a_reversal_that_is_not_an_exact_mirror_cannot_be_committed(String description, Role role, Work work) {
+        assertThat(Rejection.of(() -> commit(role, work))).isEqualTo(NO_MIRROR);
+    }
+
+    static Stream<Arguments> reversalsThatAreNoMirror() {
+        var payment = UUID.randomUUID();
+        return asBothRoles(
+                new Case("another amount", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    journal.reversal(99_999, payment, 2);
+                }),
+                new Case("the same sides again", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    journal.capture(100_000, payment, 2);
+                }),
+                new Case("another account", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 100_000);
+                    journal.line(reversal, 2, "1100", "D", 100_000);
+                }),
+                new Case("another payment", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 100_000);
+                    journal.lineForAnotherPayment(reversal, 2, "2100", "D", 100_000);
+                }),
+                new Case("two lines combined into one", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    journal.line(entry, 1, "1100", "D", 60_000);
+                    journal.line(entry, 2, "2100", "C", 100_000);
+                    journal.line(entry, 3, "1100", "D", 40_000);
+                    journal.reversal(100_000, payment, 2);
+                }),
+                new Case("one line split into two", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 60_000);
+                    journal.line(reversal, 2, "2100", "D", 100_000);
+                    journal.line(reversal, 3, "1100", "C", 40_000);
+                }));
+    }
+
+    /** Only THB exists today. The comparison must already hold on the day a second currency is added. */
+    @Test
+    void a_reversal_in_another_currency_would_be_refused() throws SQLException {
+        var payment = UUID.randomUUID();
+        try (var superuser = TestDatabase.connect(Role.SUPERUSER);
+                var command = superuser.createStatement()) {
+            superuser.setAutoCommit(false);
+            command.execute("ALTER TABLE ledger.journal_entry DROP CONSTRAINT journal_entry_currency_supported");
+            var journal = new JournalRows(superuser);
+            journal.capture(100_000, payment, 1);
+            var reversal = journal.entry(100_000, payment, 2, "USD");
+            journal.line(reversal, 1, "1100", "C", 100_000);
+            journal.line(reversal, 2, "2100", "D", 100_000);
+
+            assertThat(Rejection.of(() -> command.execute("SET CONSTRAINTS ALL IMMEDIATE")))
+                    .isEqualTo(NO_MIRROR);
+            superuser.rollback();
+        }
+    }
+
     /** Valid statements: the superuser runs them all with the triggers switched off, in the last test of this class. */
     static Stream<String> changesToPostedRows() {
         return Stream.of(
                 "UPDATE ledger.journal_entry SET total_minor = 1",
+                "UPDATE ledger.journal_entry SET revision = 2",
                 "UPDATE ledger.journal_line SET amount_minor = 1",
                 "UPDATE ledger.journal_line SET account_code = '2100' WHERE account_code = '1100'",
                 "DELETE FROM ledger.journal_line",

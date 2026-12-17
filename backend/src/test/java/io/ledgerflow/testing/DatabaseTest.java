@@ -40,6 +40,7 @@ public abstract class DatabaseTest {
     protected RestTestClient http;
 
     private long[] expectedCaptures;
+    private int expectedCorrections;
     private boolean paymentsExist;
 
     /** Amounts in satang, written as literals in the test. Each must belong to a captured payment. */
@@ -51,6 +52,11 @@ public abstract class DatabaseTest {
     protected final void expectCapturesWithoutPayments(long... amounts) {
         expectedCaptures = amounts;
         paymentsExist = false;
+    }
+
+    /** How many entries the test reversed. A test that declares nothing expects none. */
+    protected final void expectCorrections(int corrections) {
+        expectedCorrections = corrections;
     }
 
     protected final UUID registerPayment(String providerPaymentId, long amountMinor) {
@@ -108,6 +114,7 @@ public abstract class DatabaseTest {
     @BeforeEach
     void emptyTheTables() throws SQLException {
         expectedCaptures = new long[0];
+        expectedCorrections = 0;
         paymentsExist = true;
         TestDatabase.emptyTables();
     }
@@ -116,6 +123,7 @@ public abstract class DatabaseTest {
     void checkTheLedger() throws SQLException {
         try (var superuser = TestDatabase.connect(Role.SUPERUSER)) {
             LedgerOracle.check(superuser, expectedCaptures);
+            LedgerOracle.checkCorrections(superuser, expectedCorrections);
             if (paymentsExist) {
                 LedgerOracle.checkPayments(superuser);
             }

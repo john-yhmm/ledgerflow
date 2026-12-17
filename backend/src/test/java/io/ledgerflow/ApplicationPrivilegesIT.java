@@ -26,7 +26,7 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                 .containsExactly(
                         "audit.operator_action INSERT action,operator,reason,subject_id",
                         "ledger.journal_entry INSERT accounting_date,correlation_id,currency,effective_at,id,"
-                                + "posting_type,source_id,total_minor",
+                                + "posting_type,revision,source_id,total_minor",
                         "ledger.journal_line INSERT account_code,amount_minor,entry_id,line_no,payment_id,side",
                         "messaging.outbox_event INSERT correlation_id,id,payload,subject_id,type",
                         "messaging.outbox_event UPDATE attempt_limit,attempts,finished_at,last_error,next_attempt_at,"
