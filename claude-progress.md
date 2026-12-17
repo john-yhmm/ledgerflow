@@ -6,10 +6,16 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `feat/payment-capture`, not pushed |
+| Branch | `main`, pushed to GitHub on 2026-12-17 |
 | Features passing | 10 of 25 (LF-001 to LF-010): the first milestone |
 | Application | Complete for the first milestone: webhook to ledger to signed notification |
-| Next task | The owner decides about merging and pushing. After that LF-011 (reversals) and LF-012 (suspense account). |
+| CI | Green: first run, 2026-12-17, commit `8398ea5`, [run 49968665629](https://github.com/john-yhmm/ledgerflow/actions/runs/49968665629) |
+| Next task | LF-011 (reversals), then LF-012 (suspense account) |
+
+## 2026-12-17: merged and pushed
+
+- `feat/payment-capture` merged into `main` by the owner's decision. The owner pushed it.
+- CI ran for the first time, on Ubuntu: FULL PASS with the same numbers as locally, 145 unit tests and 279 database tests, none skipped. The older notes below that say CI has never run were true when they were written.
 
 ## 2026-12-17: independent review and its fixes
 
