@@ -42,7 +42,26 @@ public final class LedgerOracle {
             GROUP BY a.code ORDER BY a.code
             """;
 
+    /** Payment, journal entry and outbox event must tell the same story, or one of them was saved alone. */
+    private static final String PAYMENTS_THAT_DISAGREE = """
+            SELECT coalesce(p.id, e.source_id, o.subject_id)::text
+            FROM (SELECT * FROM payments.payment WHERE status = 'CAPTURED') p
+            FULL JOIN (SELECT * FROM ledger.journal_entry WHERE posting_type = 'PAYMENT_CAPTURE') e
+                ON e.source_id = p.id
+            FULL JOIN messaging.outbox_event o ON o.subject_id = coalesce(p.id, e.source_id)
+            WHERE p.id IS NULL OR e.id IS NULL OR o.id IS NULL
+                OR e.total_minor <> p.amount_minor OR e.currency <> p.currency
+                OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint <> p.amount_minor
+                OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint <> p.version
+            """;
+
     private LedgerOracle() {}
+
+    public static void checkPayments(Connection superuser) throws SQLException {
+        assertThat(select(superuser, PAYMENTS_THAT_DISAGREE))
+                .as("payments that are not CAPTURED with exactly one matching entry and outbox event")
+                .isEmpty();
+    }
 
     public static void check(Connection superuser, long... expectedCaptures) throws SQLException {
         assertThat(select(superuser, UNBALANCED_ENTRIES))

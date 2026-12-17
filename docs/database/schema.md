@@ -1,6 +1,6 @@
 # Database schema
 
-One PostgreSQL schema per module. The migrations in `backend/db/migration` are the authority; this document explains them. Sections marked *planned* have no migration yet.
+One PostgreSQL schema per module. The migrations in `backend/db/migration` are the authority; this document explains them.
 
 ```mermaid
 erDiagram
@@ -75,15 +75,22 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | Claims and retries | `attempts` never goes down |
 | `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency` | What the body says | NULL if missing, unreadable or not read yet |
 
+## messaging
+
+`outbox_event` is the outbox: what the merchant must be told.
+
+| Columns | Meaning | Rule |
+|---|---|---|
+| `id` | Sent as `webhook-id` | The same for every delivery attempt |
+| `type`, `subject_id` | What happened to which object | Unique together: one `payment.captured` per payment |
+| `payload` | The exact text that is signed and sent | Text and not `jsonb`, which would rearrange it. The application cannot update it. |
+| `correlation_id` | From the webhook that caused it | |
+| `status`, `finished_at` | PENDING, PUBLISHED or DEAD | |
+| `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | As in the inbox | |
+
 ## audit
 
 `operator_action` records who did what to which object, when, and why. The application can insert and read rows but not change or delete them. A reason is required for everything except registering a payment.
-
-## Still to come (*planned*)
-
-| Table | Purpose |
-|---|---|
-| `messaging.outbox_event` | Outbox |
 
 ## Why constraints exist although Java also validates
 
@@ -119,6 +126,8 @@ Violations have names, so code and tests can tell them apart:
 | `provider_event` unique on (`provider`, `webhook_id`, `body_sha256`) | One row per delivery |
 | `provider_event` on `next_attempt_at`, only RECEIVED rows | The worker looking for due work |
 | `provider_event` on `received_at`, only QUARANTINED rows | The operator's list |
+| `outbox_event` unique on (`type`, `subject_id`) | One announcement per payment |
+| `outbox_event` on `next_attempt_at`, only PENDING rows | The relay looking for due work |
 | `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

@@ -39,7 +39,7 @@ class PaymentRegistration {
             }
             throw e;
         }
-        audit.record(operator, OperatorAction.PAYMENT_REGISTERED, payment.id());
+        audit.record(operator, OperatorAction.PAYMENT_REGISTERED, payment.id(), null);
         return payment;
     }
 

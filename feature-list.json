@@ -122,8 +122,12 @@
         "A late failure report cannot change an event that is already finished or claimed again",
         "An event that arrives before its payment is registered is retried and then applied"
       ],
-      "tests": [],
-      "passes": false
+      "tests": [
+        "EventProcessingIT",
+        "EventReaderTest",
+        "BackoffTest"
+      ],
+      "passes": true
     },
     {
       "id": "LF-006",
@@ -141,8 +145,12 @@
         "A requeued event leads to one entry in the ledger",
         "attempts never decreases"
       ],
-      "tests": [],
-      "passes": false
+      "tests": [
+        "QuarantineIT",
+        "EventReaderTest",
+        "PaymentStorageIT"
+      ],
+      "passes": true
     },
     {
       "id": "LF-007",

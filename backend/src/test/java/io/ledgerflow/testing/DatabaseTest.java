@@ -3,12 +3,14 @@ package io.ledgerflow.testing;
 import io.ledgerflow.LedgerflowApplication;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.SQLException;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -23,7 +25,8 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 @SpringBootTest(
         classes = LedgerflowApplication.class,
         webEnvironment = WebEnvironment.RANDOM_PORT,
-        properties = "logging.structured.format.console=")
+        // Tests call the workers themselves, one step at a time.
+        properties = {"logging.structured.format.console=", "ledgerflow.workers.enabled=false"})
 @AutoConfigureRestTestClient
 public abstract class DatabaseTest {
 
@@ -33,15 +36,55 @@ public abstract class DatabaseTest {
     protected RestTestClient http;
 
     private long[] expectedCaptures;
+    private boolean paymentsExist;
 
-    /** Amounts in satang, written as literals in the test. */
+    /** Amounts in satang, written as literals in the test. Each must belong to a captured payment. */
     protected final void expectCaptures(long... amounts) {
         expectedCaptures = amounts;
+    }
+
+    /** For tests of the ledger alone, which post captures of payments that were never registered. */
+    protected final void expectCapturesWithoutPayments(long... amounts) {
+        expectedCaptures = amounts;
+        paymentsExist = false;
+    }
+
+    protected final UUID registerPayment(String providerPaymentId, long amountMinor) {
+        var location = http.post()
+                .uri("/api/v1/payments")
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("""
+                        {"provider": "simpay", "providerPaymentId": "%1$s", "orderReference": "order-%1$s",
+                         "amountMinor": %2$d, "currency": "THB"}""".formatted(providerPaymentId, amountMinor))
+                .exchange()
+                .expectStatus()
+                .isCreated()
+                .returnResult()
+                .getResponseHeaders()
+                .getLocation();
+        return UUID.fromString(location.getPath().substring("/api/v1/payments/".length()));
+    }
+
+    /** Sends a correctly signed webhook and expects it to be stored. */
+    protected final void deliver(String webhookId, String body) {
+        var webhook = SimpayWebhook.of(webhookId, body);
+        http.post()
+                .uri("/webhooks/simpay")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("webhook-id", webhook.id())
+                .header("webhook-timestamp", Long.toString(webhook.timestamp()))
+                .header("webhook-signature", webhook.signature())
+                .body(webhook.body())
+                .exchange()
+                .expectStatus()
+                .isOk();
     }
 
     @BeforeEach
     void emptyTheTables() throws SQLException {
         expectedCaptures = new long[0];
+        paymentsExist = true;
         TestDatabase.emptyTables();
     }
 
@@ -49,6 +92,9 @@ public abstract class DatabaseTest {
     void checkTheLedger() throws SQLException {
         try (var superuser = TestDatabase.connect(Role.SUPERUSER)) {
             LedgerOracle.check(superuser, expectedCaptures);
+            if (paymentsExist) {
+                LedgerOracle.checkPayments(superuser);
+            }
         }
     }
 

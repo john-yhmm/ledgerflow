@@ -2,5 +2,6 @@ package io.ledgerflow.audit;
 
 /** Things an operator can do that change something. Stored by name. */
 public enum OperatorAction {
-    PAYMENT_REGISTERED
+    PAYMENT_REGISTERED,
+    PROVIDER_EVENT_REQUEUED
 }

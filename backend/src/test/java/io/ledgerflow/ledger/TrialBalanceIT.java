@@ -39,7 +39,7 @@ class TrialBalanceIT extends DatabaseTest {
     void balances_are_the_sum_of_all_journal_lines() {
         post(100_000);
         post(2_550);
-        expectCaptures(100_000, 2_550);
+        expectCapturesWithoutPayments(100_000, 2_550);
 
         expectTrialBalance("""
                 {

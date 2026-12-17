@@ -23,6 +23,15 @@ final class PaymentProblem extends ErrorResponseException {
         return new PaymentProblem(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "There is no such payment.", null);
     }
 
+    static PaymentProblem eventNotFound() {
+        return new PaymentProblem(HttpStatus.NOT_FOUND, "EVENT_NOT_FOUND", "There is no such event.", null);
+    }
+
+    static PaymentProblem eventNotQuarantined() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT, "EVENT_NOT_QUARANTINED", "Only a quarantined event can be requeued.", null);
+    }
+
     static PaymentProblem unknownProvider() {
         return new PaymentProblem(HttpStatus.BAD_REQUEST, "PROVIDER_UNKNOWN", "There is no such provider.", null);
     }

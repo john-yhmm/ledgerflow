@@ -9,6 +9,8 @@ import java.sql.SQLException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The checker must be able to fail. Each test corrupts the ledger in one way, inside a transaction that is undone. */
 class LedgerOracleIT extends DatabaseTest {
@@ -86,6 +88,40 @@ class LedgerOracleIT extends DatabaseTest {
         run("ALTER TABLE ledger.journal_entry DROP CONSTRAINT journal_entry_posting_type_known");
         run("UPDATE ledger.journal_entry SET posting_type = 'OTHER'");
         assertThatThrownBy(() -> LedgerOracle.check(superuser)).hasMessageContaining("account balances");
+    }
+
+    @Test
+    void accepts_a_captured_payment_with_its_entry_and_event() throws SQLException {
+        storePaymentAndEvent();
+        assertThatCode(() -> LedgerOracle.checkPayments(superuser)).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "UPDATE payments.payment SET status = 'PENDING'",
+                "UPDATE payments.payment SET amount_minor = 1",
+                "UPDATE payments.payment SET version = 2",
+                "DELETE FROM payments.payment",
+                "DELETE FROM ledger.journal_entry",
+                "DELETE FROM messaging.outbox_event",
+                "UPDATE messaging.outbox_event SET payload = replace(payload, '100000', '1')"
+            })
+    void notices_when_payment_entry_and_event_disagree(String damage) throws SQLException {
+        storePaymentAndEvent();
+        run(damage);
+        assertThatThrownBy(() -> LedgerOracle.checkPayments(superuser)).hasMessageContaining("payments that are not");
+    }
+
+    private void storePaymentAndEvent() throws SQLException {
+        run("""
+                INSERT INTO payments.payment
+                    (id, provider, provider_payment_id, order_reference, amount_minor, currency, status, version)
+                VALUES ('%s', 'simpay', 'pay_1', 'order-1', 100000, 'THB', 'CAPTURED', 1)""".formatted(PAYMENT));
+        run("""
+                INSERT INTO messaging.outbox_event (id, type, subject_id, payload, correlation_id)
+                VALUES (gen_random_uuid(), 'payment.captured', '%s',
+                        '{"data": {"amountMinor": 100000, "paymentVersion": 1}}', gen_random_uuid())""".formatted(PAYMENT));
     }
 
     private void assertRejected(String reason) {

@@ -7,9 +7,26 @@ Newest first. Only results that were produced by running something are listed as
 | | |
 |---|---|
 | Branch | `feat/payment-capture`, not pushed |
-| Features passing | 4 of 24 (LF-001 to LF-004) |
-| Application | Registers payments, verifies and stores webhooks. Nothing reads the stored events yet, so every payment stays PENDING. |
-| Next task | LF-005 and LF-006: claim, process, quarantine, requeue |
+| Features passing | 6 of 24 (LF-001 to LF-006) |
+| Application | Captures payments from webhooks, posts them and writes outbox events. Nothing sends the outbox events yet. |
+| Next task | LF-007: outbox relay and signed notification. Then LF-008: process-kill test. |
+
+## 2026-12-17: claim, process, quarantine, requeue (LF-005, LF-006)
+
+**Done**
+- `V5__create_outbox_event.sql`, `EventReader`, `EventProcessor`, `InboxWorker`, quarantine list with totals, requeue with reason and audit.
+- The check after every database test now also compares payments, entries and outbox events with each other.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 121 unit tests and 212 database tests.
+- 21 mechanisms removed one at a time: each was noticed. Table in `docs/engineering-notes/0004-claim-and-process.md`.
+
+**Not run**
+- `InboxSchedule`, which calls the worker in the background. Tests call the worker directly. The process-kill test will run it for real.
+
+**Known problems**
+- An operator cannot close a quarantined event, only requeue it. Repeated or hopeless events stay in the list.
+- If a payment was registered with a wrong amount, its capture stays quarantined. LF-012 (suspense account) has to solve this.
 
 ## 2026-12-17: webhook verification and inbox (LF-004)
 

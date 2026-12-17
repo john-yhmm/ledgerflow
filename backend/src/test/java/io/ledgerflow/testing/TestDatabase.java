@@ -57,7 +57,7 @@ public final class TestDatabase {
      * Only a superuser can do this: the replica setting switches off the triggers that protect the journal, also for
      * the owner.
      */
-    static void emptyTables() throws SQLException {
+    public static void emptyTables() throws SQLException {
         try (var superuser = connect(Role.SUPERUSER);
                 var command = superuser.createStatement()) {
             command.execute("SET session_replication_role = replica");

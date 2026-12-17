@@ -37,7 +37,7 @@ class JournalConstraintsIT extends DatabaseTest {
     void a_balanced_entry_is_accepted(Role role) throws SQLException {
         commit(role, journal -> journal.capture(100_000));
 
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     @ParameterizedTest(name = "{0}, as {1}")
@@ -77,7 +77,7 @@ class JournalConstraintsIT extends DatabaseTest {
     void lines_cannot_be_added_to_a_posted_entry(Role role) throws SQLException {
         var entry = new UUID[1];
         commit(role, journal -> entry[0] = journal.capture(100_000));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
 
         assertThat(Rejection.of(() -> commit(role, journal -> journal.line(entry[0], 3, "1100", "D", 500))))
                 .isEqualTo(UNBALANCED);
@@ -123,7 +123,7 @@ class JournalConstraintsIT extends DatabaseTest {
             journal.line(entry, 2, "2100", "C", 100_000);
         };
         commit(Role.APP, capture);
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
 
         assertThat(Rejection.of(() -> commit(Role.APP, capture)))
                 .isEqualTo(new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact"));
@@ -148,7 +148,7 @@ class JournalConstraintsIT extends DatabaseTest {
     @MethodSource("changesToPostedRows")
     void the_application_has_no_privilege_to_change_posted_rows(String change) throws SQLException {
         commit(Role.APP, journal -> journal.capture(100_000));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
 
         assertThat(Rejection.of(() -> execute(Role.APP, change)).sqlState()).isEqualTo(INSUFFICIENT_PRIVILEGE);
     }
@@ -157,7 +157,7 @@ class JournalConstraintsIT extends DatabaseTest {
     @MethodSource("changesToPostedRows")
     void triggers_stop_even_the_owner_from_changing_posted_rows(String change) throws SQLException {
         commit(Role.APP, journal -> journal.capture(100_000));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
 
         assertThat(Rejection.of(() -> execute(Role.OWNER, change)))
                 .isEqualTo(new Rejection(RESTRICT_VIOLATION, "journal_is_immutable"));
@@ -185,7 +185,7 @@ class JournalConstraintsIT extends DatabaseTest {
     @MethodSource("changesToPostedRows")
     void without_the_triggers_the_same_changes_would_work(String change) throws SQLException {
         commit(Role.APP, journal -> journal.capture(100_000));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
 
         try (var superuser = TestDatabase.connect(Role.SUPERUSER);
                 var command = superuser.createStatement()) {

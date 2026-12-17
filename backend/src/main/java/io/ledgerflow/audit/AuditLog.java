@@ -15,11 +15,15 @@ public class AuditLog {
         this.database = database;
     }
 
-    /** Joins the caller's transaction, so the action and its record exist together or not at all. */
+    /**
+     * Joins the caller's transaction, so the action and its record exist together or not at all.
+     *
+     * @param reason may be null only for {@link OperatorAction#PAYMENT_REGISTERED}; the database checks it
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void record(String operator, OperatorAction action, UUID subject) {
-        database.sql("INSERT INTO audit.operator_action (operator, action, subject_id) VALUES (?, ?, ?)")
-                .params(operator, action.name(), subject)
+    public void record(String operator, OperatorAction action, UUID subject, String reason) {
+        database.sql("INSERT INTO audit.operator_action (operator, action, subject_id, reason) VALUES (?, ?, ?, ?)")
+                .params(operator, action.name(), subject, reason)
                 .update();
     }
 }

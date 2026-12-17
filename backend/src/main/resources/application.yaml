@@ -28,6 +28,14 @@ spring:
       allow-coercion-of-scalars: false
     read:
       strict-duplicate-detection: true
+  task:
+    scheduling:
+      # Two threads for the inbox, one for the outbox.
+      pool:
+        size: 3
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
 
 server:
   address: 127.0.0.1
@@ -49,6 +57,8 @@ logging:
       console: ecs
 
 ledgerflow:
+  workers:
+    poll-interval: 500ms
   operator:
     password: ${LEDGERFLOW_OPERATOR_PASSWORD}
   webhooks:

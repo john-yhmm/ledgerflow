@@ -1,0 +1,54 @@
+package io.ledgerflow.payments;
+
+import io.ledgerflow.audit.AuditLog;
+import io.ledgerflow.audit.OperatorAction;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import java.security.Principal;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Where an operator sees the money that could not be booked, and decides to try again. */
+@RestController
+@RequestMapping("/api/v1/provider-events")
+class ProviderEventController {
+
+    record RequeueRequest(
+            @NotBlank @Pattern(regexp = "\\P{Cntrl}{1,500}", message = "must be one line of at most 500 characters")
+            String reason) {}
+
+    private final Quarantine quarantine;
+    private final Inbox inbox;
+    private final AuditLog audit;
+
+    ProviderEventController(Quarantine quarantine, Inbox inbox, AuditLog audit) {
+        this.quarantine = quarantine;
+        this.inbox = inbox;
+        this.audit = audit;
+    }
+
+    @GetMapping(params = "status=QUARANTINED", produces = MediaType.APPLICATION_JSON_VALUE)
+    Quarantine.Overview quarantined() {
+        return quarantine.overview();
+    }
+
+    @PostMapping(path = "/{id}/requeue", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void requeue(@PathVariable UUID id, @Valid @RequestBody RequeueRequest request, Principal operator) {
+        if (!inbox.requeue(id)) {
+            throw inbox.exists(id) ? PaymentProblem.eventNotQuarantined() : PaymentProblem.eventNotFound();
+        }
+        audit.record(operator.getName(), OperatorAction.PROVIDER_EVENT_REQUEUED, id, request.reason());
+    }
+}

@@ -119,6 +119,10 @@ class Payment {
         return status;
     }
 
+    long version() {
+        return version;
+    }
+
     Instant createdAt() {
         return createdAt;
     }

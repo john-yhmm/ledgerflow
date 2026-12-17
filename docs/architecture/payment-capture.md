@@ -45,7 +45,13 @@ sequenceDiagram
 
 Correctness comes from row locks, status checks and unique constraints. Time limits only decide how soon something is retried.
 
-If a claim expires while its worker is still running, a second worker may take the same row. It finds the event locked and skips it, or finds it already processed and stops. The same event cannot be applied twice.
+If a claim expires while its worker is still running, another worker may become interested in the same event:
+
+- The first worker is inside its processing transaction. The event row is locked, and the other worker passes over it.
+- The first worker has not started that transaction yet. The other worker claims the event, which raises `attempts`. When the first one tries to lock the event, its attempt number is outdated, and it stops before changing anything.
+- The first worker has finished. The event is no longer RECEIVED, so there is nothing to claim.
+
+In none of these cases is the same event applied twice.
 
 ## If the process dies
 

@@ -59,7 +59,7 @@ class LedgerPostingIT extends DatabaseTest {
                         .query(String.class)
                         .list())
                 .containsExactly("1100D100000", "2100C100000");
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     @Test
@@ -70,7 +70,7 @@ class LedgerPostingIT extends DatabaseTest {
                         .query(Boolean.class)
                         .single())
                 .isTrue();
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     @Test
@@ -94,7 +94,7 @@ class LedgerPostingIT extends DatabaseTest {
             ledger.postPaymentCapture(capture(100_000));
             ledger.postPaymentCapture(capture(2_550));
         });
-        expectCaptures(100_000, 2_550);
+        expectCapturesWithoutPayments(100_000, 2_550);
     }
 
     @Test
@@ -127,7 +127,7 @@ class LedgerPostingIT extends DatabaseTest {
 
         assertThat(Rejection.of(() -> transaction.executeWithoutResult(status -> ledger.postPaymentCapture(capture))))
                 .isEqualTo(new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact"));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     @Test
@@ -149,7 +149,7 @@ class LedgerPostingIT extends DatabaseTest {
                 .isInstanceOf(CompletionException.class)
                 .satisfies(failure -> assertThat(Rejection.from(failure))
                         .isEqualTo(new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact")));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     @Test
@@ -168,7 +168,7 @@ class LedgerPostingIT extends DatabaseTest {
         });
 
         assertThat(second).succeedsWithin(Duration.ofSeconds(5));
-        expectCaptures(100_000);
+        expectCapturesWithoutPayments(100_000);
     }
 
     private static PaymentCapture capture(long satang) {
