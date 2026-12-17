@@ -136,11 +136,18 @@ public final class LedgerOracle {
             WHERE p.id IS NULL OR e.id IS NULL OR o.id IS NULL
                 OR e.total_minor <> p.captured_amount_minor OR e.currency <> p.currency
                 OR e.effective_at IS DISTINCT FROM p.captured_at
-                -- The day it happened. Money from suspense changes accounts on the day it is released.
+                -- The day it happened. Money from suspense changes accounts on the day it is matched.
                 OR (e.revision = 1 AND e.accounting_date <> coalesce(
                         (SELECT max(release.accounting_date) FROM ledger.journal_entry release
                          WHERE release.posting_type = 'UNMATCHED_CAPTURE' AND release.revision %% 2 = 0
                            AND release.correlation_id = e.correlation_id),
+                        -- It left suspense earlier, because it was closed, and came back.
+                        (SELECT (e.posted_at AT TIME ZONE 'Asia/Bangkok')::date
+                         WHERE EXISTS (
+                             SELECT FROM payments.unmatched_capture u
+                             WHERE u.provider = p.provider AND u.provider_payment_id = p.provider_payment_id
+                               AND u.amount_minor = p.captured_amount_minor AND u.currency = p.currency
+                               AND (u.occurred_at IS NULL OR u.occurred_at = p.captured_at))),
                         (p.captured_at AT TIME ZONE 'Asia/Bangkok')::date))
                 OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint IS DISTINCT FROM p.captured_amount_minor
                 OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint IS DISTINCT FROM p.version

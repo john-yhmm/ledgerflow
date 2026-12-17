@@ -43,11 +43,12 @@ public class Ledger {
     }
 
     /**
-     * Posts a capture whose money is in suspense: the suspense entries are reversed, and the capture is posted like any
-     * other. All of it counts on the day this happens. If the capture counted on its own day, the provider would owe us
-     * the money twice for the days in between.
+     * Posts a capture whose money is or was in suspense: suspense entries that still count are reversed, and the capture
+     * is posted like any other. All of it counts on the day this happens. If the capture counted on its own day, the
+     * provider would owe us the money twice for the days in suspense.
      *
-     * @param unmatched the ids of the unmatched captures that turned out to be this one
+     * @param unmatched the ids of the unmatched captures that turned out to be this one. Empty if all of them were
+     *     withdrawn before.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void postCaptureFromSuspense(PaymentCapture capture, List<UUID> unmatched) {

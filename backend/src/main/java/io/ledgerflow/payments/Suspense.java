@@ -24,6 +24,15 @@ class Suspense {
     /** The ledger has no accounts in other currencies. Such captures are only in the operator's list. */
     static final String BOOKED_CURRENCY = "THB";
 
+    /**
+     * A capture at another time is other money, because the customer may have been charged twice. This also holds for a
+     * time that cannot be true: the same capture always has the same time. Only without any time, payment and amount have
+     * to be enough.
+     */
+    private static final String MONEY_OF_PAYMENT = """
+            provider = ? AND provider_payment_id = ? AND amount_minor = ? AND currency = ?
+            AND (occurred_at = ? OR occurred_at IS NULL)""";
+
     private final JdbcClient database;
     private final Inbox inbox;
     private final Payments payments;
@@ -117,37 +126,41 @@ class Suspense {
     /**
      * Posts the capture of a payment that has just become CAPTURED. If the same money is in suspense, it leaves suspense
      * in the same step. The caller holds both locks, on the reports and on the payment.
+     *
+     * <p>Money whose events were closed has left suspense already. It was in the books from its capture until then, so it
+     * must not count for those days again either.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     void postCapture(Payment payment, UUID correlationId) {
         var capture = payment.asCapture(correlationId);
-        var released = release(payment);
-        if (released.isEmpty()) {
-            ledger.postPaymentCapture(capture);
+        if (wasEverInSuspense(payment)) {
+            ledger.postCaptureFromSuspense(capture, release(payment));
         } else {
-            ledger.postCaptureFromSuspense(capture, released);
+            ledger.postPaymentCapture(capture);
         }
     }
 
-    /**
-     * A capture at another time stays in suspense, because the customer may have been charged twice. This also holds for a
-     * time that cannot be true: the same capture always has the same time. Only without any time, payment and amount have
-     * to be enough.
-     */
-    private List<UUID> release(Payment payment) {
+    private static List<Object> moneyOf(Payment payment) {
         var amount = payment.capturedAmount();
-        return database.sql("""
-                        UPDATE payments.unmatched_capture
-                        SET released_at = now()
-                        WHERE provider = ? AND provider_payment_id = ? AND amount_minor = ? AND currency = ?
-                          AND (occurred_at = ? OR occurred_at IS NULL) AND released_at IS NULL
-                        RETURNING id""")
-                .params(
-                        payment.provider(),
-                        payment.providerPaymentId(),
-                        amount.minorUnits(),
-                        amount.currency().getCurrencyCode(),
-                        utc(payment.capturedAt()))
+        return List.of(
+                payment.provider(),
+                payment.providerPaymentId(),
+                amount.minorUnits(),
+                amount.currency().getCurrencyCode(),
+                utc(payment.capturedAt()));
+    }
+
+    private boolean wasEverInSuspense(Payment payment) {
+        return database.sql("SELECT EXISTS (SELECT FROM payments.unmatched_capture WHERE " + MONEY_OF_PAYMENT + ")")
+                .params(moneyOf(payment))
+                .query(Boolean.class)
+                .single();
+    }
+
+    private List<UUID> release(Payment payment) {
+        return database.sql("UPDATE payments.unmatched_capture SET released_at = now() WHERE " + MONEY_OF_PAYMENT
+                        + " AND released_at IS NULL RETURNING id")
+                .params(moneyOf(payment))
                 .query(UUID.class)
                 .list();
     }

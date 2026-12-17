@@ -519,6 +519,124 @@ class EventClosingIT extends DatabaseTest {
         expectReleases(1);
     }
 
+    /** A person has decided about this money. A late webhook does not bring it back, but it does not disappear either. */
+    @Test
+    void a_late_report_of_a_closed_capture_is_marked_and_not_booked() {
+        quarantine("msg_1", captured("pay_1", 100_000));
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        quarantine("msg_2", captured("pay_1", 100_000));
+
+        list().expectBody().json("""
+                        {"count": 1, "capturesInSuspense": [], "capturesNotInLedger": [], "unclear": 0,
+                         "events": [{"webhookId": "msg_2", "inSuspense": false, "captureClosed": true}]}""");
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+        list().expectBody().json("{\"count\": 0}");
+        expectReleases(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"T03:00, T03:07", "'\"timestamp\"', '\"time\"'"})
+    void a_report_of_other_money_is_not_marked(String one, String other) {
+        quarantine("msg_1", captured("pay_1", 100_000));
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        quarantine("msg_2", captured("pay_1", 100_000).replace(one, other));
+
+        list().expectBody().json("""
+                        {"events": [{"webhookId": "msg_2", "inSuspense": true, "captureClosed": false}]}""");
+        expectSuspense(100_000);
+        expectReleases(1);
+    }
+
+    /** Its booking failed every time. That another capture of the payment was closed does not make it disappear. */
+    @Test
+    void money_that_could_not_be_booked_is_still_shown_beside_a_closed_capture() {
+        quarantine("msg_1", captured("pay_1", 100_000));
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+        deliver("msg_2", captured("pay_1", 100_000).replace("T03:00", "T03:07"));
+        var claim = inbox.claimNext().orElseThrow();
+        inbox.quarantine(
+                claim,
+                EventReader.read(claim.body(), claim.receivedAt()).facts(),
+                Reason.ATTEMPTS_EXHAUSTED,
+                "simulated");
+
+        list().expectBody().json("""
+                        {"capturesNotInLedger": [{"currency": "THB", "amountMinor": 100000}],
+                         "events": [{"inSuspense": false, "captureClosed": false}]}""");
+        expectReleases(1);
+    }
+
+    /** The money is in the books, with its payment. Nobody has closed it. */
+    @Test
+    void a_leftover_of_a_captured_payment_is_not_marked() {
+        registerPayment("pay_1", 120_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+        acceptance.accept(eventId("msg_1"), 100_000, "the customer used a voucher", "operator");
+
+        list().expectBody().json("""
+                        {"capturesNotInLedger": [],
+                         "events": [{"webhookId": "msg_2", "inSuspense": false, "captureClosed": false}]}""");
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /**
+     * Registering the payment is a newer decision than closing. The entry counts today: on the day of the capture, the
+     * provider would owe us the money twice until the day of the closing.
+     */
+    @ParameterizedTest
+    @CsvSource({"'\"timestamp\"', '\"timestamp\"'", "'\"timestamp\"', '\"time\"'"})
+    void a_closed_capture_whose_payment_is_registered_after_all_counts_today(String one, String closed) {
+        quarantine("msg_1", captured("pay_1", 100_000).replace(one, closed));
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+        registerPayment("pay_1", 100_000);
+
+        deliver("msg_2", captured("pay_1", 100_000));
+        worker.processNext();
+
+        assertThat(status("msg_2")).isEqualTo("PROCESSED");
+        assertThat(captureCountsToday()).isTrue();
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    @Test
+    void a_closed_capture_that_is_accepted_after_all_counts_today() {
+        registerPayment("pay_1", 120_000);
+        quarantine("msg_1", captured("pay_1", 100_000));
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+        quarantine("msg_2", captured("pay_1", 100_000));
+
+        post("accept", eventId("msg_2"), CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(captureCountsToday()).isTrue();
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /** Other money of the same payment was closed. That changes nothing for this capture. */
+    @ParameterizedTest
+    @CsvSource({"100000, 90000", "T03:00, T03:07"})
+    void a_capture_that_was_never_in_suspense_counts_on_its_own_day(String one, String closed) {
+        var body = captured("pay_1", 100_000).replace(one, closed);
+        quarantine("msg_1", body);
+        close("msg_1", CLOSE_1000.replace("100000", closed.equals("90000") ? "90000" : "100000"))
+                .expectStatus()
+                .isNoContent();
+        registerPayment("pay_1", 100_000);
+
+        deliver("msg_2", captured("pay_1", 100_000));
+        worker.processNext();
+
+        assertThat(captureCountsToday()).isFalse();
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
     private void quarantine(String webhookId, String body) {
         deliver(webhookId, body);
         useUpAllAttempts();
@@ -579,6 +697,12 @@ class EventClosingIT extends DatabaseTest {
                 .uri("/api/v1/provider-events?status=QUARANTINED")
                 .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
                 .exchange();
+    }
+
+    private boolean captureCountsToday() {
+        return database.sql("""
+                        SELECT accounting_date = (posted_at AT TIME ZONE 'Asia/Bangkok')::date
+                        FROM ledger.journal_entry WHERE posting_type = 'PAYMENT_CAPTURE'""").query(Boolean.class).single();
     }
 
     private long openCaptures() {
