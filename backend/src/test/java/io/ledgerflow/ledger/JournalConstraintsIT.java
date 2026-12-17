@@ -236,6 +236,23 @@ class JournalConstraintsIT extends DatabaseTest {
                     journal.line(reversal, 1, "1100", "C", 100_000);
                     journal.lineForAnotherPayment(reversal, 2, "2100", "D", 100_000);
                 }),
+                // In the next two, every line that both entries have is mirrored, and both totals fit their lines.
+                new Case("two lines too many", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    var reversal = journal.entry(100_500, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 100_000);
+                    journal.line(reversal, 2, "2100", "D", 100_000);
+                    journal.line(reversal, 3, "1100", "C", 500);
+                    journal.line(reversal, 4, "2100", "D", 500);
+                }),
+                new Case("two lines missing", journal -> {
+                    var entry = journal.entry(100_500, payment, 1);
+                    journal.line(entry, 1, "1100", "D", 100_000);
+                    journal.line(entry, 2, "2100", "C", 100_000);
+                    journal.line(entry, 3, "1100", "D", 500);
+                    journal.line(entry, 4, "2100", "C", 500);
+                    journal.reversal(100_000, payment, 2);
+                }),
                 new Case("two lines combined into one", journal -> {
                     var entry = journal.entry(100_000, payment, 1);
                     journal.line(entry, 1, "1100", "D", 60_000);
