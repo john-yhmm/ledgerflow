@@ -48,7 +48,7 @@ flowchart LR
 | Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it |
 | Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
 | Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
-| Secrets in the public repository | `.env` is ignored; `.env.example` has empty values | Human error |
+| Secrets in the public repository | `.env` is ignored; `.env.example` has empty values; GitHub's secret scanning and push protection are on | Human error. Our own webhook secrets share the prefix `whsec_` with Stripe, so GitHub reports them as Stripe keys. |
 | Secrets or payloads in logs | Logs carry codes and ids; database error details are switched off | |
 
 ## Deferred, and why

@@ -18,6 +18,7 @@ Database behaviour is always tested on a real PostgreSQL of the version we use, 
 3. **A rejection test names its reason.** It checks the SQL state and the constraint, and has a valid twin that succeeds. Otherwise a typing error also counts as "rejected".
 4. **Background workers are off in tests.** Tests call one step at a time. Only the tests that start the packaged application poll.
 5. **Do not weaken a test to make code pass.** If the test is wrong, say why before changing it.
+6. **Build test secrets from readable text** with `SimpayWebhook.secretOf`. Never write out a value that looks like a real key. GitHub reports it, and false alarms make it easy to miss a true one.
 
 ## Race tests
 

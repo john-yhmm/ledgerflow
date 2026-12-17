@@ -12,6 +12,27 @@ Newest first. Only results that were produced by running something are listed as
 | CI | Green: first run, 2026-12-17, commit `8398ea5`, [run 49968665629](https://github.com/john-yhmm/ledgerflow/actions/runs/49968665629) |
 | Next task | LF-011 (reversals), then LF-012 (suspense account) |
 
+### Open questions for the owner
+
+- **Two changed rules** to confirm: second captures, and unsupported events that carry an amount, go to quarantine ([note 0006](docs/engineering-notes/0006-review.md)).
+- **Permissions:** `.claude/settings.json` allows `git diff *` and `git log *`. `git diff --no-index` can show any file, also `.env`.
+- **Licence:** the repository is public without one, which means all rights reserved.
+- **`paymentVersion`** in the notification has no use until there is a second kind of event.
+- **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
+
+### Known problems
+
+- Quarantined money is not in the ledger (LF-012), and a quarantined event cannot be closed (LF-025).
+- A wrong ledger entry cannot be corrected yet (LF-011).
+- Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-17: false alarms from GitHub's secret scanning
+
+- GitHub reported six "Stripe Webhook Signing Secrets". All were test values or the published example key of the Standard Webhooks scheme, which uses the same prefix. **No real secret was exposed, and nothing had to be replaced.**
+- The six alerts are closed as "used in tests", with a reason on each.
+- Test secrets are now built from readable text, so no file contains a value that looks like a key. They remain in the git history, which was not rewritten.
+- `./scripts/verify.sh full`: FULL PASS, 149 unit tests and 279 database tests.
+
 ## 2026-12-17: merged and pushed
 
 - `feat/payment-capture` merged into `main` by the owner's decision. The owner pushed it.
@@ -132,11 +153,3 @@ Newest first. Only results that were produced by running something are listed as
 
 **Not run**
 - The CI workflow. Nothing has been pushed, so it has never executed.
-
-## Open questions for the owner
-
-- Licence. The repository is public without one, which means all rights reserved.
-
-## Known problems
-
-None yet.

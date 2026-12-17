@@ -10,7 +10,9 @@ The problem it studies:
 
 ## Status
 
-See [feature-list.json](feature-list.json) for what is done and [claude-progress.md](claude-progress.md) for the current state. A feature counts as done only when `scripts/verify.sh full` has run its listed tests.
+The first milestone is complete: from a signed provider webhook to a captured payment, a balanced ledger entry and a signed notification to the merchant. Refunds, settlement, payouts and reconciliation are not built.
+
+[feature-list.json](feature-list.json) shows what is done and what is planned, and [claude-progress.md](claude-progress.md) the current state. Each acceptance step of a finished feature names the test that proves it, or says that it was checked by hand. The same full check runs locally and on GitHub.
 
 ## Run it
 
