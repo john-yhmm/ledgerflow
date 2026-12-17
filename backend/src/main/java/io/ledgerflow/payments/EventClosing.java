@@ -19,15 +19,17 @@ class EventClosing {
     private static final Logger log = LoggerFactory.getLogger(EventClosing.class);
 
     private final Inbox inbox;
+    private final Suspense suspense;
     private final AuditLog audit;
 
-    EventClosing(Inbox inbox, AuditLog audit) {
+    EventClosing(Inbox inbox, Suspense suspense, AuditLog audit) {
         this.inbox = inbox;
+        this.suspense = suspense;
         this.audit = audit;
     }
 
     /**
-     * The end of the event and the audit row are one transaction. It cannot be undone.
+     * The end of the event, its money leaving suspense and the audit row are one transaction. It cannot be undone.
      *
      * @param confirmedAmountMinor the amount as the operator wrote it down. It must be the reported one, or null if the
      *     event reports none.
@@ -40,7 +42,10 @@ class EventClosing {
         if (!Objects.equals(event.facts().amountMinor(), confirmedAmountMinor)) {
             throw PaymentProblem.amountNotConfirmed();
         }
+        // Locks in the usual order: the event, then the reports about the payment.
+        suspense.lock(event.provider(), event.facts());
         inbox.markClosed(eventId);
+        suspense.withdraw(eventId, event.correlationId());
         audit.record(operator, OperatorAction.PROVIDER_EVENT_CLOSED, eventId, reason);
         log.atInfo()
                 .addKeyValue("correlationId", event.correlationId())

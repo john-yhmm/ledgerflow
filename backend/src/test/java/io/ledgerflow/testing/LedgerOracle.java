@@ -62,6 +62,34 @@ public final class LedgerOracle {
             WHERE u.id IS NULL OR e.id IS NULL OR u.amount_minor <> e.total_minor OR u.currency <> e.currency
             """.formatted(CURRENT_SUSPENSE);
 
+    private static final String REPORTS_THIS_CAPTURE = """
+            e.event_type = 'payment.captured'
+            AND (u.unreadable_in_event = e.id
+                 OR (u.provider = e.provider AND u.provider_payment_id = e.provider_payment_id
+                     AND u.occurred_at IS NOT DISTINCT FROM e.occurred_at
+                     AND u.amount_minor = e.reported_amount_minor AND u.currency = e.reported_currency))""";
+
+    /** Money in suspense that no open event points to would stay there for ever, and nobody would be asked about it. */
+    private static final String SUSPENSE_NOBODY_IS_ASKED_ABOUT = """
+            SELECT u.id::text FROM payments.unmatched_capture u
+            WHERE u.released_at IS NULL AND NOT EXISTS (
+                SELECT FROM payments.provider_event e WHERE e.status IN ('RECEIVED', 'QUARANTINED') AND %s)
+            """.formatted(REPORTS_THIS_CAPTURE);
+
+    /** Money leaves suspense for two reasons only: its payment was captured, or an operator closed its event. */
+    private static final String RELEASED_WITHOUT_A_REASON = """
+            SELECT u.id::text FROM payments.unmatched_capture u
+            WHERE u.released_at IS NOT NULL
+              AND NOT EXISTS (
+                SELECT FROM payments.payment p
+                WHERE p.status = 'CAPTURED' AND p.provider = u.provider AND p.provider_payment_id = u.provider_payment_id
+                  AND p.captured_amount_minor = u.amount_minor AND p.currency = u.currency
+                  AND (u.occurred_at IS NULL OR u.occurred_at = p.captured_at))
+              AND NOT EXISTS (
+                SELECT FROM payments.provider_event e JOIN audit.operator_action a ON a.subject_id = e.id
+                WHERE e.status = 'CLOSED' AND a.action = 'PROVIDER_EVENT_CLOSED' AND %s)
+            """.formatted(REPORTS_THIS_CAPTURE);
+
     private static final String SUSPENSE_AMOUNTS = """
             SELECT e.total_minor::text FROM %s e ORDER BY e.total_minor
             """.formatted(CURRENT_SUSPENSE);
@@ -189,6 +217,12 @@ public final class LedgerOracle {
     public static void checkSuspense(Connection superuser) throws SQLException {
         assertThat(select(superuser, SUSPENSE_THAT_DISAGREES))
                 .as("unmatched captures that differ between payments and ledger")
+                .isEmpty();
+        assertThat(select(superuser, SUSPENSE_NOBODY_IS_ASKED_ABOUT))
+                .as("money in suspense without an open event about it")
+                .isEmpty();
+        assertThat(select(superuser, RELEASED_WITHOUT_A_REASON))
+                .as("money that left suspense without a captured payment or a closed event")
                 .isEmpty();
     }
 

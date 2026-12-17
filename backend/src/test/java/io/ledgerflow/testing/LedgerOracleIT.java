@@ -217,7 +217,45 @@ class LedgerOracleIT extends DatabaseTest {
         }
     }
 
+    /** Only the event changes, so payments and ledger still agree with each other. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"status = 'CLOSED'", "status = 'PROCESSED'", "reported_amount_minor = 1", "event_type = 'x'"})
+    void notices_money_in_suspense_that_no_open_event_asks_about(String change) throws SQLException {
+        storeSuspense();
+        run("UPDATE payments.provider_event SET " + change);
+        assertThatThrownBy(() -> LedgerOracle.checkSuspense(superuser)).hasMessageContaining("without an open event");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "CLOSED, PROVIDER_EVENT_CLOSED, true",
+        "CLOSED, PROVIDER_EVENT_REQUEUED, false",
+        "IGNORED, PROVIDER_EVENT_CLOSED, false"
+    })
+    void money_leaves_suspense_only_for_a_reason(String status, String action, boolean accepted) throws SQLException {
+        storeSuspense();
+        run("DELETE FROM ledger.journal_entry WHERE posting_type = 'UNMATCHED_CAPTURE'");
+        run("UPDATE payments.unmatched_capture SET released_at = now()");
+        run("UPDATE payments.provider_event SET status = '%s'".formatted(status));
+        run("""
+                INSERT INTO audit.operator_action (operator, action, subject_id, reason)
+                SELECT 'operator', '%s', id, 'x' FROM payments.provider_event""".formatted(action));
+
+        if (accepted) {
+            assertThatCode(() -> LedgerOracle.checkSuspense(superuser)).doesNotThrowAnyException();
+        } else {
+            assertThatThrownBy(() -> LedgerOracle.checkSuspense(superuser)).hasMessageContaining("money that left");
+        }
+    }
+
     private void storeSuspense() throws SQLException {
+        run("""
+                INSERT INTO payments.provider_event
+                    (id, provider, webhook_id, body, sent_at, signature, key_id, correlation_id, status, reason_code,
+                     finished_at, event_type, provider_payment_id, reported_amount_minor, reported_currency, occurred_at)
+                VALUES (gen_random_uuid(), 'simpay', 'msg_1', '', now(), '', '', gen_random_uuid(), 'QUARANTINED',
+                        'ATTEMPTS_EXHAUSTED', now(), 'payment.captured', 'pay_2', 90000, 'THB', '2026-12-01T10:00+07')""");
         run("""
                 INSERT INTO payments.unmatched_capture
                     (id, provider, provider_payment_id, occurred_at, amount_minor, currency)

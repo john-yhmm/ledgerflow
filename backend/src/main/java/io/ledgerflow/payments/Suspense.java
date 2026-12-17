@@ -152,6 +152,43 @@ class Suspense {
                 .list();
     }
 
+    /**
+     * Takes the money that a closed event reports out of suspense, unless another open event reports the same capture:
+     * then nobody has decided about the money yet. The caller holds the lock on the reports and has closed the event.
+     *
+     * <p>The lock has to come first. Otherwise, two operators who close the last two events at the same moment would each
+     * see the other event as open, and the money would stay without any event that asks about it.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void withdraw(UUID closedEvent, UUID correlationId) {
+        database.sql("""
+                        UPDATE payments.unmatched_capture u
+                        SET released_at = now()
+                        FROM payments.provider_event e
+                        WHERE e.id = ? AND e.event_type = 'payment.captured' AND u.released_at IS NULL
+                          AND (u.unreadable_in_event = e.id OR (%1$s))
+                          AND NOT EXISTS (
+                              SELECT FROM payments.provider_event other
+                              WHERE other.status IN ('RECEIVED', 'QUARANTINED') AND other.event_type = e.event_type
+                                AND %2$s)
+                        RETURNING u.id""".formatted(sameCapture("e"), sameCapture("other")))
+                .param(closedEvent)
+                .query(UUID.class)
+                .list()
+                .forEach(id -> ledger.withdrawUnmatchedCapture(id, correlationId));
+    }
+
+    /**
+     * Whether an event reports the unmatched capture u. The same columns as in unmatched_capture_one_per_capture. Never
+     * true without a readable payment id: such a capture belongs to its event alone.
+     */
+    static String sameCapture(String event) {
+        return """
+                u.provider = %1$s.provider AND u.provider_payment_id = %1$s.provider_payment_id
+                AND u.occurred_at IS NOT DISTINCT FROM %1$s.occurred_at
+                AND u.amount_minor = %1$s.reported_amount_minor AND u.currency = %1$s.reported_currency""".formatted(event);
+    }
+
     private static OffsetDateTime utc(Instant time) {
         return time == null ? null : time.atOffset(ZoneOffset.UTC);
     }

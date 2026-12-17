@@ -4,13 +4,17 @@ import static io.ledgerflow.testing.Rejection.CHECK_VIOLATION;
 import static io.ledgerflow.testing.Rejection.NOT_NULL_VIOLATION;
 import static io.ledgerflow.testing.Rejection.RESTRICT_VIOLATION;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
+import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
+import java.sql.SQLException;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
@@ -41,6 +45,12 @@ class EventClosingIT extends DatabaseTest {
 
     @Autowired
     EventClosing closing;
+
+    @Autowired
+    CaptureAcceptance acceptance;
+
+    @Autowired
+    Suspense suspense;
 
     @Autowired
     TransactionTemplate transaction;
@@ -250,6 +260,265 @@ class EventClosingIT extends DatabaseTest {
         assertThat(status("msg_1")).isEqualTo("RECEIVED");
     }
 
+    /** Nobody registered it, and the provider says that it was a test. */
+    @Test
+    void closing_takes_the_money_out_of_suspense_on_the_day_of_closing() {
+        quarantine("msg_1", captured("pay_1", 100_000));
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(asSuperuser("""
+                        SELECT r.accounting_date = (r.posted_at AT TIME ZONE 'Asia/Bangkok')::date AS today,
+                               o.accounting_date::text AS original,
+                               r.correlation_id = e.correlation_id AS same_correlation,
+                               r.xmin = e.xmin AND u.xmin = e.xmin AS together, u.released_at IS NOT NULL AS released
+                        FROM ledger.journal_entry r
+                        JOIN ledger.journal_entry o ON o.source_id = r.source_id AND o.revision = 1
+                        JOIN payments.unmatched_capture u ON u.id = r.source_id
+                        CROSS JOIN payments.provider_event e
+                        WHERE r.revision = 2"""))
+                .singleElement()
+                .satisfies(row -> assertThat(row.values()).containsExactly(true, "2026-12-01", true, true, true));
+        list().expectBody().json("""
+                        {"count": 0, "capturesInSuspense": [], "capturesNotInLedger": []}""");
+        expectReleases(1);
+    }
+
+    /** The customer was charged twice, and the provider has given the second charge back. */
+    @Test
+    void closing_a_second_charge_leaves_the_first_one_in_the_books() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        worker.processNext();
+        quarantine("msg_2", captured("pay_1", 100_000).replace("T03:00", "T03:07"));
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /** One of them is only a duplicate. As long as the other one is open, nobody has decided about the money. */
+    @Test
+    void the_money_stays_in_suspense_until_the_last_event_about_it_is_closed() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(openCaptures()).isEqualTo(1);
+        list().expectBody().json("""
+                        {"count": 1, "capturesInSuspense": [{"currency": "THB", "amountMinor": 100000}],
+                         "events": [{"webhookId": "msg_2", "inSuspense": true}]}""");
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+
+        expectReleases(1);
+    }
+
+    /** A requeued event is open as well, although it is not in the list at the moment. */
+    @Test
+    void an_event_that_is_being_tried_again_keeps_the_money_in_suspense() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+        assertThat(inbox.requeue(eventId("msg_2"))).isTrue();
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(status("msg_2")).isEqualTo("RECEIVED");
+        expectSuspense(100_000);
+    }
+
+    /**
+     * Both operators have read that the other event is open. If that was the moment to decide, both would leave the money
+     * in suspense, and no event would point to it any more.
+     */
+    @Test
+    void the_last_two_events_closed_at_the_same_moment_release_the_money_once() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+
+        var answers = transaction.execute(status -> {
+            suspense.lock("simpay", new EventFacts(null, "pay_1", null, null, null));
+            var both = Stream.of(answerTo("msg_1"), answerTo("msg_2")).toList();
+            LockWaits.awaitBlockedSessions(2);
+            return both;
+        });
+
+        assertThat(answers.stream().map(CompletableFuture::join)).containsExactly(204, 204);
+        expectReleases(1);
+    }
+
+    /** Other money has its own events. Each stays until somebody decides about it. */
+    @ParameterizedTest
+    @CsvSource({
+        "pay_1, pay_2, 100000",
+        "T03:00, T03:07, 100000",
+        "100000, 90000, 90000",
+        "'\"timestamp\"', '\"time\"', 100000",
+        "pay_1, pay.1, 100000"
+    })
+    void closing_one_capture_does_not_touch_another(String one, String other, long remaining) {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000).replace(one, other));
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        list().expectBody().json("""
+                        {"events": [{"webhookId": "msg_2", "inSuspense": true}]}""");
+        expectSuspense(remaining);
+        expectReleases(1);
+    }
+
+    @Test
+    void captures_without_a_readable_payment_are_closed_one_by_one() {
+        deliver("msg_1", captured("pay.1", 100_000));
+        quarantine("msg_2", captured("pay.1", 100_000));
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(database.sql("SELECT unreadable_in_event FROM payments.unmatched_capture WHERE released_at IS NULL")
+                        .query(UUID.class)
+                        .single())
+                .isEqualTo(eventId("msg_1"));
+        expectSuspense(100_000);
+        expectReleases(1);
+    }
+
+    @Test
+    void the_same_payment_id_at_another_provider_is_other_money() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver(
+                "otherpay",
+                SimpayWebhook.signed(
+                        "msg_2",
+                        Instant.now().getEpochSecond(),
+                        captured("pay_1", 100_000).getBytes(UTF_8),
+                        SimpayWebhook.OTHERPAY_SECRET));
+        useUpAllAttempts();
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(database.sql("SELECT provider FROM payments.unmatched_capture WHERE released_at IS NULL")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("otherpay");
+        expectSuspense(100_000);
+        expectReleases(1);
+    }
+
+    /** A refund names the same payment, amount and time. It neither holds the captured money nor lets it go. */
+    @ParameterizedTest
+    @CsvSource({"msg_1, 0, 1", "msg_2, 100000, 0"})
+    void an_event_that_is_no_capture_has_nothing_to_do_with_the_money(String closed, long inSuspense, int releases) {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", REFUND);
+
+        close(closed, CLOSE_1000).expectStatus().isNoContent();
+
+        assertThat(openCaptures()).isEqualTo(1 - releases);
+        if (inSuspense > 0) {
+            expectSuspense(inSuspense);
+        }
+        expectReleases(releases);
+    }
+
+    /** The money is with its payment. The second event is only a leftover. */
+    @Test
+    void closing_a_leftover_of_a_captured_payment_moves_nothing() {
+        registerPayment("pay_1", 120_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+        acceptance.accept(eventId("msg_1"), 100_000, "the customer used a voucher", "operator");
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    @Test
+    void closing_waits_for_an_acceptance_of_the_same_money() {
+        registerPayment("pay_1", 120_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", captured("pay_1", 100_000));
+
+        var answer = transaction.execute(status -> {
+            acceptance.accept(eventId("msg_1"), 100_000, "the customer used a voucher", "operator");
+            var waiting = answerTo("msg_2");
+            LockWaits.awaitOneBlockedSession();
+            return waiting;
+        });
+
+        assertThat(answer.join()).isEqualTo(204);
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /** Another webhook about the same money is being quarantined, and that is not committed yet. */
+    @Test
+    void closing_sees_an_event_that_is_quarantined_at_the_same_moment() {
+        registerPayment("pay_1", 120_000);
+        quarantine("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000));
+        var claim = inbox.claimNext().orElseThrow();
+        var facts = EventReader.read(claim.body(), claim.receivedAt()).facts();
+
+        var answer = transaction.execute(status -> {
+            suspense.quarantine(claim, facts, Reason.AMOUNT_MISMATCH, null);
+            var waiting = answerTo("msg_1");
+            LockWaits.awaitOneBlockedSession();
+            return waiting;
+        });
+
+        assertThat(answer.join()).isEqualTo(204);
+        expectSuspense(100_000);
+    }
+
+    /** The other way round: the decision is made, and the late webhook does not bring the money back. */
+    @Test
+    void an_event_that_arrives_during_the_closing_does_not_book_the_money_again() {
+        registerPayment("pay_1", 120_000);
+        quarantine("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000));
+
+        var second = transaction.execute(status -> {
+            closing.close(eventId("msg_1"), 100_000L, "never captured", "operator");
+            var quarantining = CompletableFuture.supplyAsync(worker::processNext);
+            LockWaits.awaitOneBlockedSession();
+            return quarantining;
+        });
+
+        assertThat(second.join()).isTrue();
+        assertThat(status("msg_2")).isEqualTo("QUARANTINED AMOUNT_MISMATCH");
+        expectReleases(1);
+    }
+
+    @Test
+    void if_the_commit_fails_nothing_is_saved_and_the_request_can_be_repeated() throws SQLException {
+        quarantine("msg_1", captured("pay_1", 100_000));
+        asOwner("""
+                CREATE FUNCTION payments.fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$""");
+        asOwner("""
+                CREATE CONSTRAINT TRIGGER fail_at_commit AFTER UPDATE ON payments.unmatched_capture
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION payments.fail_at_commit()""");
+        try {
+            close("msg_1", CLOSE_1000).expectStatus().is5xxServerError();
+
+            assertThat(status("msg_1")).startsWith("QUARANTINED");
+            assertThat(openCaptures()).isEqualTo(1);
+            assertThat(asSuperuser("SELECT 1 FROM audit.operator_action WHERE action = 'PROVIDER_EVENT_CLOSED'"))
+                    .isEmpty();
+        } finally {
+            asOwner("DROP FUNCTION payments.fail_at_commit() CASCADE");
+        }
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
+        expectReleases(1);
+    }
+
     private void quarantine(String webhookId, String body) {
         deliver(webhookId, body);
         useUpAllAttempts();
@@ -312,6 +581,12 @@ class EventClosingIT extends DatabaseTest {
                 .exchange();
     }
 
+    private long openCaptures() {
+        return database.sql("SELECT count(*) FROM payments.unmatched_capture WHERE released_at IS NULL")
+                .query(Long.class)
+                .single();
+    }
+
     private UUID eventId(String webhookId) {
         return database.sql("SELECT id FROM payments.provider_event WHERE webhook_id = ?")
                 .param(webhookId)
@@ -325,5 +600,12 @@ class EventClosingIT extends DatabaseTest {
                 .param(webhookId)
                 .query(String.class)
                 .single();
+    }
+
+    private static void asOwner(String statement) throws SQLException {
+        try (var owner = TestDatabase.connect(Role.OWNER);
+                var command = owner.createStatement()) {
+            command.execute(statement);
+        }
     }
 }

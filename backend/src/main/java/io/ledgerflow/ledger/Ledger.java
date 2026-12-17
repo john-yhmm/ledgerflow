@@ -1,6 +1,7 @@
 package io.ledgerflow.ledger;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,9 +53,24 @@ public class Ledger {
     public void postCaptureFromSuspense(PaymentCapture capture, List<UUID> unmatched) {
         var now = clock.instant();
         for (var id : unmatched) {
-            journal.append(current(JournalEntry.UNMATCHED_CAPTURE, id).reversedAt(now, capture.correlationId()));
+            reverseUnmatchedCapture(id, now, capture.correlationId());
         }
         journal.append(JournalEntry.of(capture).postedAt(now, 1));
+    }
+
+    /**
+     * Takes money out of the books that the provider does not owe us after all, as part of the caller's transaction. It
+     * counts on the day this happens: until then, the books said what we had been told.
+     *
+     * @param unmatched the id of the unmatched capture
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void withdrawUnmatchedCapture(UUID unmatched, UUID correlationId) {
+        reverseUnmatchedCapture(unmatched, clock.instant(), correlationId);
+    }
+
+    private void reverseUnmatchedCapture(UUID id, Instant now, UUID correlationId) {
+        journal.append(current(JournalEntry.UNMATCHED_CAPTURE, id).reversedAt(now, correlationId));
     }
 
     /**

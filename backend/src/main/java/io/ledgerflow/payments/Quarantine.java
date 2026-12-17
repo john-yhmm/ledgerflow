@@ -60,8 +60,8 @@ class Quarantine {
             List<Event> events) {}
 
     /**
-     * Whether the money that an event e reports is in suspense. The same columns as in unmatched_capture_one_per_capture.
-     * Two separate conditions, so that each can use an index: IS NOT DISTINCT FROM cannot.
+     * Whether the money that an event e reports is in suspense. Two separate conditions, so that each can use an index: IS
+     * NOT DISTINCT FROM cannot.
      */
     private static final String IN_SUSPENSE = """
             (e.event_type = 'payment.captured'
@@ -69,11 +69,8 @@ class Quarantine {
                  THEN EXISTS (SELECT FROM payments.unmatched_capture u
                               WHERE u.unreadable_in_event = e.id AND u.released_at IS NULL)
                  ELSE EXISTS (SELECT FROM payments.unmatched_capture u
-                              WHERE u.provider = e.provider AND u.provider_payment_id = e.provider_payment_id
-                                AND u.occurred_at IS NOT DISTINCT FROM e.occurred_at
-                                AND u.amount_minor = e.reported_amount_minor AND u.currency = e.reported_currency
-                                AND u.released_at IS NULL)
-                 END)""";
+                              WHERE %s AND u.released_at IS NULL)
+                 END)""".formatted(Suspense.sameCapture("e"));
 
     private final JdbcClient database;
 
