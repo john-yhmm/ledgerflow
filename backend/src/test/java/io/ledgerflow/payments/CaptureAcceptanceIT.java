@@ -142,6 +142,36 @@ class CaptureAcceptanceIT extends DatabaseTest {
         expectReleases(1);
     }
 
+    /** The requeue was first, so the event is no longer the operator's to decide. */
+    @Test
+    void an_acceptance_waits_for_a_requeue_of_the_same_event_and_is_then_refused() {
+        registerPayment("pay_1", 100_000);
+        quarantine("msg_1", captured("pay_1", 90_000));
+
+        var answer = transaction.execute(status -> {
+            assertThat(inbox.requeue(eventId("msg_1"))).isTrue();
+            var waiting = answerTo("msg_1");
+            LockWaits.awaitOneBlockedSession();
+            return waiting;
+        });
+
+        assertThat(answer.join()).isEqualTo(409);
+        assertThat(status("msg_1")).isEqualTo("RECEIVED");
+        expectSuspense(90_000);
+    }
+
+    @Test
+    void the_accepted_money_is_not_booked_again_when_a_report_has_no_time() {
+        registerPayment("pay_1", 100_000);
+        quarantine("msg_1", captured("pay_1", 90_000));
+        accept("msg_1", ACCEPT_900).expectStatus().isNoContent();
+
+        quarantine("msg_2", captured("pay_1", 90_000).replace("timestamp", "time"));
+
+        expectCaptures(90_000);
+        expectReleases(1);
+    }
+
     /** The provider sent the right amount in the meantime. The 900.00 are other money then. */
     @Test
     void a_payment_that_is_captured_already_accepts_nothing_more() {

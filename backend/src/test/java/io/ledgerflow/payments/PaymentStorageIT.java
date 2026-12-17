@@ -107,6 +107,14 @@ class PaymentStorageIT extends DatabaseTest {
     }
 
     @Test
+    void a_captured_amount_is_above_zero() {
+        assertThat(Rejection.of(() -> database.sql(
+                                "UPDATE payments.payment SET status = 'CAPTURED', captured_at = now(), captured_amount_minor = 0")
+                        .update()))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, "payment_captured_amount_positive"));
+    }
+
+    @Test
     void an_unknown_status_is_rejected() {
         assertThat(Rejection.of(() -> database.sql("UPDATE payments.payment SET status = 'REFUNDED'")
                         .update()))

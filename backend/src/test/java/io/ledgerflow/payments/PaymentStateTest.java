@@ -9,6 +9,7 @@ import static io.ledgerflow.payments.PaymentStatus.CAPTURED;
 import static io.ledgerflow.payments.PaymentStatus.FAILED;
 import static io.ledgerflow.payments.PaymentStatus.PENDING;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import io.ledgerflow.payments.Payment.Outcome;
 import io.ledgerflow.payments.ProviderReport.Authorized;
@@ -166,6 +167,16 @@ class PaymentStateTest {
         assertThat(payment.accept(Money.thb(100_001), AT)).isFalse();
 
         assertThat(payment.capturedAmount()).isEqualTo(EXPECTED);
+    }
+
+    @Test
+    void another_currency_can_never_be_accepted() {
+        var payment = paymentIn(PENDING);
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> payment.accept(new Money(100_000, Currency.getInstance("USD")), AT));
+
+        assertThat(payment.status()).isEqualTo(PENDING);
     }
 
     private static Payment paymentIn(PaymentStatus status) {
