@@ -15,3 +15,4 @@ One file per decision. An accepted record is not rewritten; a new one replaces i
 | 0009 | [Use JPA for Payment and SQL for everything else](0009-use-jpa-for-payment-and-sql-for-everything-else.md) |
 | 0010 | [Separate database roles, with migrations outside the application](0010-separate-database-roles-with-migrations-outside-the-application.md) |
 | 0011 | [Sign webhooks with the Standard Webhooks scheme](0011-sign-webhooks-with-the-standard-webhooks-scheme.md) |
+| 0012 | [Number the entries of a fact, and correct by reversal](0012-number-the-entries-of-a-fact.md) |

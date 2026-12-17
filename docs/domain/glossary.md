@@ -20,8 +20,10 @@
 | Satang | The minor unit of the Thai baht. 100 satang = THB 1.00. All amounts are stored in satang. |
 | Journal entry | One financial event, recorded as two or more lines whose debits equal their credits. |
 | Posting | Writing a journal entry. A posted entry never changes. |
-| Effective time | When the money event happened, according to the provider. |
+| Reversal | An entry with the same lines as a wrong one and the sides exchanged. Together they move nothing. |
+| Revision | The position of an entry in the history of one fact: 1 posting, 2 its reversal, 3 the new posting. |
+| Effective time | When the money event happened, according to the provider. For a reversal, when the correction was made. |
 | Posted time | When we wrote the entry, according to the database clock. |
-| Accounting date | The calendar day in Bangkok on which the entry counts. |
+| Accounting date | The calendar day in Bangkok on which the entry counts. For a correction, the day it is made. |
 | Trial balance | Total debits and credits per account. The two grand totals must be equal. |
 | Correlation id | An id we create for each stored webhook and copy to everything it causes. |

@@ -564,18 +564,65 @@
       "acceptance": [
         {
           "step": "A reversal mirrors the original lines and refers to the original entry",
-          "proof": []
+          "proof": [
+            "EntryCorrectionTest#the_reversal_exchanges_the_sides_and_changes_nothing_else",
+            "JournalConstraintsIT#a_reversal_that_is_not_an_exact_mirror_cannot_be_committed",
+            "JournalConstraintsIT#running_the_check_early_does_not_get_around_it",
+            "JournalConstraintsIT#revisions_cannot_repeat_or_leave_a_gap"
+          ]
         },
         {
           "step": "An entry can be reversed at most once",
-          "proof": []
+          "proof": [
+            "JournalConstraintsIT#revisions_cannot_repeat_or_leave_a_gap",
+            "LedgerPostingIT#of_two_simultaneous_corrections_without_a_lock_only_the_first_is_kept"
+          ]
         },
         {
           "step": "A corrected entry for the same business fact can be posted, and the history shows all three entries",
-          "proof": []
+          "proof": [
+            "CaptureCorrectionIT#a_wrong_entry_is_reversed_and_posted_again",
+            "CaptureCorrectionIT#a_corrected_entry_can_be_corrected_again",
+            "CaptureHistoryIT#the_history_shows_the_wrong_entry_its_reversal_and_the_new_entry"
+          ]
+        },
+        {
+          "step": "Reversal and new entry count on the Bangkok day of the correction, never on a past day",
+          "proof": [
+            "LedgerPostingIT#a_correction_counts_on_the_day_it_is_made_and_keeps_the_time_of_the_capture",
+            "EntryCorrectionTest#both_entries_count_on_the_day_of_the_correction",
+            "EntryCorrectionTest#a_wrong_day_in_the_future_is_not_passed_on_to_the_new_entry",
+            "JournalConstraintsIT#a_correction_cannot_count_on_a_past_day",
+            "JournalConstraintsIT#a_reversal_cannot_count_before_the_entry_it_reverses"
+          ]
+        },
+        {
+          "step": "Reversal, new entry and an audit row with operator and reason are saved together or not at all",
+          "proof": [
+            "CaptureCorrectionIT#the_operator_the_wrong_entry_and_the_reason_are_recorded_in_the_same_transaction",
+            "CaptureCorrectionIT#without_an_audit_row_nothing_is_posted",
+            "CaptureCorrectionIT#if_the_commit_fails_nothing_is_saved_and_the_request_can_be_repeated",
+            "CaptureCorrectionIT#a_correction_needs_a_reason"
+          ]
+        },
+        {
+          "step": "A correct entry is left alone, and repeated or simultaneous requests make one correction",
+          "proof": [
+            "CaptureCorrectionIT#a_correct_entry_is_left_alone",
+            "CaptureCorrectionIT#the_same_request_again_changes_nothing",
+            "CaptureCorrectionIT#of_two_corrections_at_the_same_moment_one_is_made",
+            "CaptureCorrectionIT#a_correction_waits_for_a_capture_that_is_being_processed"
+          ]
+        },
+        {
+          "step": "Only the operator can correct an entry or read its history",
+          "proof": [
+            "CaptureCorrectionIT#a_correction_is_refused_without_credentials",
+            "CaptureHistoryIT#the_history_is_refused_without_credentials"
+          ]
         }
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "LF-012",

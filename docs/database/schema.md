@@ -5,11 +5,15 @@ One PostgreSQL schema per module. The migrations in `backend/db/migration` are t
 ```mermaid
 erDiagram
     ledger_account ||--o{ journal_line : "account_code"
+    journal_entry |o--o| journal_entry : "previous_revision"
     journal_entry ||--|{ journal_line : "entry_id"
     journal_entry {
         uuid id PK
         text posting_type UK
         uuid source_id UK
+        smallint revision UK
+        boolean is_reversal
+        smallint previous_revision FK
         bigint total_minor
         timestamptz effective_at
         date accounting_date
@@ -40,10 +44,12 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 |---|---|---|
 | `ledger_account.code` | Four-digit account code, used as the key | Never changes; posted lines refer to it |
 | `journal_entry.posting_type` | Kind of posting | Only `PAYMENT_CAPTURE` so far |
-| `journal_entry.source_id` | The business fact recorded; for a capture, the payment id | Unique together with `posting_type` |
+| `journal_entry.source_id` | The business fact recorded; for a capture, the payment id | Unique together with `posting_type` and `revision` |
+| `journal_entry.revision` | Position in the history of this fact. Odd: a posting. Even: the reversal of the entry before it. | Starts at 1, no gaps |
+| `journal_entry.is_reversal`, `previous_revision` | Calculated by PostgreSQL from `revision` | Nobody can set them |
 | `journal_entry.total_minor` | Total in satang | Above 0; debits and credits must each equal it |
-| `journal_entry.effective_at` | When the capture happened, from the provider | |
-| `journal_entry.accounting_date` | That time as a day in Bangkok | Not before 2026-01-01, and not before that day. Later is possible, for the time when periods can be closed. |
+| `journal_entry.effective_at` | When the capture happened, from the provider. For a reversal, when the correction was made. | |
+| `journal_entry.accounting_date` | That time as a day in Bangkok | Not before 2026-01-01, and not before that day. A correction counts on the day it is made. |
 | `journal_entry.posted_at` | Database time | The application has no privilege to set it |
 | `journal_line.side` | `D` or `C` | |
 | `journal_line.amount_minor` | Amount in satang | Above 0 |
@@ -100,11 +106,12 @@ Java protects one code path. The database protects the data from every path, inc
 - Two workers can both check "no entry exists for this payment" and both be right. Only a unique constraint makes the second insert fail.
 - An entry is written as several rows. Only a check at commit sees the finished entry.
 
-## The two kinds of triggers in `ledger`
+## The triggers in `ledger`
 
 | Trigger | When it runs | What it does |
 |---|---|---|
 | `journal_entry_balanced`, `journal_line_balanced` | Once per inserted row, at commit or at `SET CONSTRAINTS ... IMMEDIATE` | Compares the debits and the credits of that entry with its total |
+| `journal_entry_reversal_is_mirror` | Once per inserted reversal, at the same times | Compares the reversal with the entry before it. Refuses incomplete reversals, because any writer may run the check early. |
 | `journal_entry_immutable`, `journal_line_immutable` | Once per statement, before it | Refuses update, delete and truncate |
 
 Violations have names, so code and tests can tell them apart:
@@ -113,7 +120,11 @@ Violations have names, so code and tests can tell them apart:
 |---|---|---|
 | Entry not balanced | `23514` | `journal_entry_balanced` |
 | Change to a posted row | `23001` | `journal_is_immutable` |
-| Second entry for one fact | `23505` | `journal_entry_one_per_fact` |
+| Second entry for one fact with the same revision | `23505` | `journal_entry_one_per_fact` |
+| Revision without the one before it | `23503` | `journal_entry_follows_previous` |
+| Reversal that is no exact mirror | `23514` | `journal_entry_reversal_is_mirror` |
+| Reversal that counts before the entry it reverses | `23514` | `journal_entry_reversal_not_before_original` |
+| Correction that counts on a past day | `23514` | `journal_entry_correction_not_backdated` |
 | Date before the books open | `23514` | `journal_entry_within_books` |
 | Date before the day of the event in Bangkok | `23514` | `journal_entry_not_backdated` |
 | Payment registered twice | `23505` | `payment_one_per_provider_payment` |
@@ -124,7 +135,7 @@ Violations have names, so code and tests can tell them apart:
 
 | Index | Serves |
 |---|---|
-| `journal_entry` unique on (`posting_type`, `source_id`) | One entry per fact; lookup by payment |
+| `journal_entry` unique on (`posting_type`, `source_id`, `revision`) | One entry per fact and revision; history of a payment |
 | `journal_line` primary key (`entry_id`, `line_no`) | Balance check, reading an entry |
 | `provider_event` unique on (`provider`, `webhook_id`, `body_sha256`) | One row per delivery |
 | `provider_event` on `next_attempt_at`, only RECEIVED rows | The worker looking for due work |

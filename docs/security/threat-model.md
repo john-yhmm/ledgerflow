@@ -45,7 +45,8 @@ flowchart LR
 | Application tricked into calling another address | The merchant URL comes from the configuration only; redirects are not followed | Whoever controls the configuration |
 | Merchant that answers slowly or without end | Time limits for connecting and for the whole answer; the content is not used | One slow merchant delays its own notifications |
 | Posted entries changed | Role privileges and triggers | The owner role can still do it. On a developer's machine its password is in `.env`, which the application's own OS user can read. A compromised application could therefore find it. A real deployment must keep that password elsewhere. |
-| Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it |
+| Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it. It could also reverse a real entry, without an audit row. |
+| Correction used to change the books | The entry is worked out from the payment; a correct entry is refused; reason and audit row in the same transaction | The running release decides what is correct. A faulty one can replace a right entry with a wrong one. |
 | Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
 | Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
 | Secrets in the public repository | `.env` is ignored; `.env.example` has empty values; GitHub's secret scanning and push protection are on | Human error. Our own webhook secrets share the prefix `whsec_` with Stripe, so GitHub reports them as Stripe keys. |
@@ -56,7 +57,7 @@ flowchart LR
 | Item | When |
 |---|---|
 | Accounts, roles, per-object authorization, tenant isolation | With sellers. One operator has nothing to be isolated from. |
-| Two-person approval for requeue and payouts | With payouts |
+| Two-person approval for requeue, corrections and payouts | With payouts |
 | Rate limiting, TLS, protection from slow clients | Before any exposure beyond the local machine, at a proxy |
 | Reconciliation | After settlement |
 | Secrets manager, encryption of stored payloads | Before real data, which is out of scope |
@@ -69,4 +70,4 @@ Claude Code works on this repository. Its settings ask before a push and deny re
 
 ## Security tests
 
-Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; refusal to start with excessive privileges.
+Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; refusal to start with excessive privileges.

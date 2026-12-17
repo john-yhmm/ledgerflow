@@ -29,6 +29,12 @@ LedgerFlow is a simulation built to study and demonstrate that problem. It uses 
 | F7 | Events that cannot be processed are visible with their amounts, and an operator can requeue them with a reason. This includes second captures, and types we do not support if they carry an amount. |
 | F8 | An operator can read a trial balance calculated from the journal |
 
+## After the first milestone
+
+| ID | Requirement |
+|---|---|
+| F9 | An operator can have a wrong capture entry reversed and posted again, with a reason, and can read the whole history of the entry |
+
 ## Non-functional requirements
 
 | ID | Requirement | How it is checked |

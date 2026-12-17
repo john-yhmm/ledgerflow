@@ -15,7 +15,7 @@ No. The merchant gets each notification at least once. If the answer is lost, I 
 *Evidence: `CrashRecoveryIT`, `OutboxRelayIT`.*
 
 **How do you stop double posting?**
-Three layers. The inbox has a unique key on provider, id and body hash. The payment row is locked, and its state machine lets it become CAPTURED only once. The ledger has a unique key per payment. The third should never be reached. If it is, that is a bug: the event is quarantined and an error is logged.
+Three layers. The inbox has a unique key on provider, id and body hash. The payment row is locked, and its state machine lets it become CAPTURED only once. The ledger has a unique key per payment and revision. The third should never be reached. If it is, that is a bug: the event is quarantined and an error is logged.
 *[Note 0004](../engineering-notes/0004-claim-and-process.md)*
 
 **Events arrive in the wrong order. What happens?**
@@ -36,6 +36,10 @@ PostgreSQL ends its transaction after 15 seconds and releases the locks, because
 **Why is the balance check in the database and not in Java?**
 Java protects one code path. The rule must hold for every writer. It is a deferred trigger, because an entry is several rows and is incomplete until the last one.
 *[Note 0001](../engineering-notes/0001-ledger-posting.md)*
+
+**An entry is wrong. What do you do?**
+I never change it. I post the exact reversal and a new entry in one transaction, and all three stay visible. The entries of a payment are numbered, and a foreign key makes it impossible to post a replacement before the reversal exists, so the money can never count twice. The operator gives only a reason: the entry is recalculated from the payment. My first trigger for this could be tricked with `SET CONSTRAINTS`. The review found that, and I can show the test.
+*[Note 0007](../engineering-notes/0007-corrections.md)*
 
 **Why READ COMMITTED?**
 Every rule here depends on one row that I can lock, or on a unique key. For payouts it would not be enough: a balance is a sum over many rows, and two payouts could both see enough money. There I would lock a row per seller or use SERIALIZABLE.
@@ -68,7 +72,8 @@ TLS and a proxy with limits for slow clients, real accounts with roles, rate lim
 ## Weak points to know
 
 - Quarantined money is not in the ledger, and a quarantined event cannot be closed.
-- A wrong registered amount cannot be repaired inside the system.
+- A wrong registered amount cannot be repaired inside the system. A wrong entry can, one payment at a time.
+- Corrections count on the day they are made. That is my assumption, not an accountant's.
 - One operator with one password. No roles, no rate limit.
 - Nothing has been measured: no throughput, no latency.
 - More than one application instance at the same time has not been tested.

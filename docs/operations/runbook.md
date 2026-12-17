@@ -100,7 +100,7 @@ To replace a secret without rejecting webhooks, follow the [webhook contract](..
 
 ## Follow one payment
 
-Each stored webhook has a correlation id. It is in the inbox row, the journal entry, the outbox event and the log lines:
+Each stored webhook has a correlation id. It is in the inbox row, the first journal entry, the outbox event and the log lines. A correction has an id of its own:
 
 ```bash
 docker compose exec postgres psql --username=ledgerflow_app ledgerflow -c \
@@ -110,13 +110,41 @@ docker compose exec postgres psql --username=ledgerflow_app ledgerflow -c \
 
 Then search the log for that id.
 
+## A ledger entry is wrong
+
+This is for entries that LedgerFlow booked wrongly, for example after a bug swapped two accounts. It is not for a wrong amount at registration.
+
+1. **Fix the cause and deploy it first.** A correction uses the posting rules of the running version. If they are still wrong, it finds nothing to correct.
+2. Look at the entry. `PAYMENT_ID` is the `id` from the registration.
+
+   ```bash
+   ./scripts/api.sh GET /api/v1/ledger/payment-captures/PAYMENT_ID | jq
+   ```
+
+3. Correct it, with a reason:
+
+   ```bash
+   ./scripts/api.sh POST /api/v1/payments/PAYMENT_ID/capture-entry/correct '{"reason": "release 12 swapped the accounts"}'
+   ```
+
+4. Look again: the wrong entry, its reversal and the new entry are all there.
+
+| Answer | Meaning |
+|---|---|
+| 204 | Corrected |
+| 409 `ENTRY_ALREADY_CORRECT` | This request posted nothing. If the first answer was lost, the first request did the work: look at the history. Also the answer if only the accounting day is wrong, which cannot be corrected. |
+| 409 `PAYMENT_NOT_CAPTURED` | There is no entry to correct |
+| 500 | It is not known whether something was posted. Look at the history, then repeat; repeating is safe. If it fails again and the last entry is a reversal, something other than LedgerFlow wrote to the ledger. Stop and find out what. |
+
+The correction counts today, also if the mistake is from last month.
+
 ## Do the books agree?
 
 ```bash
 ./scripts/api.sh GET /api/v1/ledger/trial-balance | jq
 ```
 
-`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. That alone does not prove that the books are right: a missing capture leaves them equal as well.
+`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. They grow with each correction, so use `balanceMinor` to see how much money there is. That alone does not prove that the books are right: a missing capture leaves them equal as well.
 
 To compare with the provider, take account 1100 and add `capturesNotInLedger` for THB. Three things make the comparison rough:
 
@@ -128,6 +156,6 @@ Real reconciliation is a separate feature (LF-017).
 
 ## Never
 
-- Do not change or delete rows in `ledger`, and do not disable its triggers. Post a reversal (not built yet, LF-011).
+- Do not change or delete rows in `ledger`, and do not disable its triggers. [Correct the entry](#a-ledger-entry-is-wrong).
 - Do not reset `attempts`. It tells old and new attempts apart.
 - Do not edit a migration that has been committed.

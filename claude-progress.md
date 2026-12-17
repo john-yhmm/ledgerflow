@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `main`, pushed to GitHub on 2026-12-17 |
-| Features passing | 10 of 25 (LF-001 to LF-010): the first milestone |
-| Application | Complete for the first milestone: webhook to ledger to signed notification |
-| CI | Green: first run, 2026-12-17, commit `8398ea5`, [run 49968665629](https://github.com/john-yhmm/ledgerflow/actions/runs/49968665629) |
-| Next task | LF-011 (reversals), then LF-012 (suspense account) |
+| Branch | `feat/ledger-reversals`, local only. `main` is pushed up to `3496607`. |
+| Features passing | 11 of 25 (LF-001 to LF-011) |
+| Application | First milestone (webhook to ledger to signed notification), and correction of wrong entries |
+| CI | Green for `main` at `3496607`. Has not seen this branch. |
+| Next task | Merge this branch (owner), then LF-012 (suspense account) |
 
 ### Open questions for the owner
 
@@ -18,13 +18,36 @@ Newest first. Only results that were produced by running something are listed as
 - **Permissions:** `.claude/settings.json` allows `git diff *` and `git log *`. `git diff --no-index` can show any file, also `.env`.
 - **Licence:** the repository is public without one, which means all rights reserved.
 - **`paymentVersion`** in the notification has no use until there is a second kind of event.
+- **Day of a correction:** it counts on the day it is made, also across a month or year end. Assumed, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
 
 ### Known problems
 
 - Quarantined money is not in the ledger (LF-012), and a quarantined event cannot be closed (LF-025).
-- A wrong ledger entry cannot be corrected yet (LF-011).
+- Corrections work for one payment at a time. An entry whose only mistake is its accounting day cannot be corrected.
+- When the database is slow or refuses a lock, operator endpoints answer with a plain 500 without a stable code. Only the webhook endpoint answers 503.
 - Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-17: correction of wrong entries (LF-011)
+
+**Done**
+- `V10` to `V12`: numbered entries of a fact, exact reversals, no corrections on past days, audit action.
+- `POST /api/v1/payments/{id}/capture-entry/correct` and `GET /api/v1/ledger/payment-captures/{paymentId}`.
+- Four read-only reviewers. No blocker. Three of them found that the mirror check could be run too early; fixed in `V12`. Details: [note 0007](docs/engineering-notes/0007-corrections.md), [ADR 0012](docs/architecture/adr/0012-number-the-entries-of-a-fact.md).
+- Four acceptance steps added to LF-011. The three original ones are unchanged.
+
+**Changed tests**
+- `LedgerOracle` looks at the current entry of a payment. A test must declare its corrections; the default is none.
+- Two tests of the date of a correction, written for this feature, expected the same day for both entries in every case. The rule was wrong, not only the code.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 157 unit tests and 370 database tests.
+- 54 changes to the code and migrations, one at a time: 53 noticed, 1 makes no difference (explained in the note).
+- Upgrade to `V12` of a throwaway database with 500 entries: no posted value changed.
+- By hand in a throwaway copy, before the review fixes: upgrade, damaged entry, correction through the API, demo.
+
+**Needs action on existing checkouts**
+- Run `./scripts/migrate.sh` before starting the new version. Without the new column it cannot post captures.
 
 ## 2026-12-17: false alarms from GitHub's secret scanning
 

@@ -47,6 +47,8 @@ The capture and its journal entry must commit together. A method call inside one
 
 The ledger method refuses to run without an existing transaction, so it cannot be used wrongly by accident.
 
+Corrections work the same way. `payments` locks the payment and hands over the fact, and `ledger` decides whether the posted entry agrees with it. See [ADR 0012](adr/0012-number-the-entries-of-a-fact.md).
+
 ## Background work
 
 | Worker | Threads | Takes from | Does |
@@ -64,7 +66,7 @@ Mixing the two has one trap: Hibernate delays its UPDATE until a flush. The paym
 
 ## Observability
 
-- Each stored webhook gets a correlation id. It is saved in the inbox, the journal entry and the outbox event, and is on the log lines of its processing and delivery. It has to be stored, because the work crosses threads and process restarts.
+- Each stored webhook gets a correlation id. It is saved in the inbox, the journal entry and the outbox event, and is on the log lines of its processing and delivery. The correction of an entry has an id of its own. It has to be stored, because the work crosses threads and process restarts.
 - Logs are structured JSON.
 - Metrics cover accepted and rejected webhooks, the age of the oldest waiting row, and the number of quarantined and dead rows. The last three are read from the database at each scrape, so they survive a restart. Names and meaning are in the [runbook](../operations/runbook.md).
 - Tracing is deferred until there is a second service to trace into.

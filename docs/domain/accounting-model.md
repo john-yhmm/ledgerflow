@@ -1,6 +1,6 @@
 # Accounting model
 
-**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Only entry 1 is implemented. The others are here to show that entry 1 leads somewhere sensible.
+**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Only entry 1 and its correction (7) are implemented. The others are here to show that entry 1 leads somewhere sensible.
 
 ## Accounts
 
@@ -55,6 +55,7 @@ The strongest objection is: "If paying you settles the customer's debt, you owe 
 | One full capture per payment | Design limit of this milestone |
 | No withholding tax | Simplification |
 | The books open on 1 January 2026 | Invented for this project. Earlier dates are refused as mistakes. |
+| A correction counts on the day it is made, also when the mistake is from an earlier month or year | Assumed. Whether a material mistake may be handled this way is a question for an accountant. |
 | A provider clock may be up to five minutes ahead of ours | Assumed. Around midnight, an event can then count on the next day. |
 
 The 7% VAT rate is set by decree only until 30 September 2027 ([Forvis Mazars](https://www.forvismazars.com/th/en/insights/doing-business-in-thailand/tax/thailand-maintains-7-vat-rate-for-another-year), read on 2026-12-17), so any future calculation must read it from configuration.
@@ -75,14 +76,22 @@ The first milestone calculates nothing, so it contains no rounding code.
 ## Times and dates
 
 - **Effective time** comes from the provider's event, never from the time of delivery. An event without it, with one in the future, or with one before the books open is quarantined.
-- **Accounting date** is the effective time as a calendar day in Bangkok. 03:00 on 1 February in Bangkok is still 31 January in UTC; using UTC would put the payment in the wrong month.
+- **Accounting date** is the effective time as a calendar day in Bangkok. Corrections are the exception, see below. 03:00 on 1 February in Bangkok is still 31 January in UTC; using UTC would put the payment in the wrong month.
 - **Posted time** is set by the database.
 
 Closing a period is not implemented. When it is, late events will count on the first open day, which is why the accounting date is stored and not calculated on read.
 
-## Corrections later
+## Corrections
 
-`UNIQUE (posting_type, source_id)` allows one capture entry per payment. Reversing and re-posting will need a revision number in that key. It can be added by a migration without touching posted rows, because revision 1 is true for every existing entry. What could not be repaired later is a wrong `source_id`, so its meaning is fixed now: the smallest business fact, here the payment whose capture is being recorded. It is never the webhook.
+A wrong entry is reversed exactly and posted again. The entries of one business fact are numbered: 1 is the first posting, 2 reverses it, 3 is the new posting. [ADR 0012](../architecture/adr/0012-number-the-entries-of-a-fact.md) explains why.
+
+- **A correction repairs a posting, never a fact.** The new entry is worked out from the payment. If the provider later reports another amount, that is a new event and not a correction.
+- **Both new entries count on the day of the correction.** What was reported for a past day stays true. The new entry keeps the time of the capture as its effective time, and the reversal has the time of the correction.
+- **Two exceptions:** a reversal never counts before the entry it reverses, and a posting never before its event. They matter when the wrong entry lies in the future, or around midnight.
+- **A wrong accounting day alone cannot be corrected,** because the new entry would count today.
+- The total debits and credits of an account grow with each correction. Only the balance says how much money there is.
+
+`source_id` is the smallest business fact, here the payment whose capture is being recorded. It is never the webhook.
 
 ## Money we know about but have not posted
 

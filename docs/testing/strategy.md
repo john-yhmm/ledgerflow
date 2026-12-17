@@ -36,8 +36,10 @@ For each protection, the test has been seen to fail with the protection removed.
 `LedgerOracle` reads the tables with its own SQL, as superuser, without using application code:
 
 - Every entry balances and equals its total.
-- Every capture entry has exactly one debit on 1100 and one credit on 2100.
-- A payment is CAPTURED exactly when it has one capture entry and one outbox event, with the same amount and time and the right accounting date.
+- Every current capture entry has exactly one debit on 1100 and one credit on 2100. An entry is current if nothing has reversed it.
+- The entries of a fact are numbered without gaps, and an entry and its reversal cancel out.
+- There are exactly as many reversals as the test declared. A test that declares nothing expects none.
+- A payment is CAPTURED exactly when it has one current capture entry and one outbox event, with the same amount and time. The accounting date is checked for first postings; corrections have tests of their own.
 - The balances of 1100 and 2100 equal the literal number the test declared.
 
 The last check matters most. The others compare the system with itself, so they would all pass on a system that does nothing or that swaps the two accounts. A separate test corrupts data on purpose to show that each check can fail.
@@ -55,6 +57,9 @@ The last check matters most. The others compare the system with itself, so they 
 | Unreadable JSON, decimal amount, missing or future time | QUARANTINED |
 | Webhook before the payment is registered | Retried, then captured |
 | Commit fails | Nothing saved, attempt counted, retry succeeds |
+| Wrong entry, corrected by an operator | Reversal and new entry; the balances are right |
+| Correction repeated, or two at once | One correction, 409 for the other |
+| Commit of a correction fails | Nothing saved, can be repeated |
 | Process killed during processing | Nothing saved, retry after restart succeeds |
 | PostgreSQL freezes, or all connections are in use | 503, nothing acknowledged, threads come back by themselves |
 | Merchant holds a notification | Other payments are still captured |
