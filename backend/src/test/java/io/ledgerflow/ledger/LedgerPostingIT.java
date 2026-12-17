@@ -16,12 +16,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -224,6 +226,45 @@ class LedgerPostingIT extends DatabaseTest {
                         "3 2099-01-01 2026-01-31 20:00:00");
         expectCapturesWithoutPayments(100_000);
         expectCorrections(1);
+    }
+
+    /** If the clock were read twice, the money would be on neither account or on both for a day, once in a while. */
+    @Test
+    void a_release_counts_on_one_day_even_at_midnight() {
+        var lastMoment = Instant.parse("2098-12-31T16:59:59.999Z");
+        var readings = new AtomicInteger();
+        var clock = new Clock() {
+            @Override
+            public Instant instant() {
+                return lastMoment.plusSeconds(readings.getAndIncrement());
+            }
+
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+        };
+        var unmatched = new UnmatchedCapture(UUID.randomUUID(), Money.thb(100_000), CAPTURED_AT, UUID.randomUUID());
+        var other = new UnmatchedCapture(UUID.randomUUID(), Money.thb(100_000), CAPTURED_AT, UUID.randomUUID());
+        transaction.executeWithoutResult(status -> {
+            ledger.postUnmatchedCapture(unmatched);
+            ledger.postUnmatchedCapture(other);
+        });
+
+        transaction.executeWithoutResult(status -> new Ledger(journal, clock)
+                .postCaptureFromSuspense(capture(100_000), List.of(unmatched.id(), other.id())));
+
+        assertThat(database.sql("SELECT DISTINCT accounting_date::text FROM ledger.journal_entry ORDER BY 1")
+                        .query(String.class)
+                        .list())
+                .containsExactly("2026-02-01", "2098-12-31");
+        expectCapturesWithoutPayments(100_000);
+        expectReleases(2);
     }
 
     /** Callers hold a lock on the payment. If one forgets to, the unique key still allows only one correction. */

@@ -193,8 +193,11 @@ class EventProcessingIT extends DatabaseTest {
         try (var blocker = lock("SELECT * FROM payments.payment FOR UPDATE")) {
             first = CompletableFuture.supplyAsync(worker::processNext);
             second = CompletableFuture.supplyAsync(worker::processNext);
-            // Both workers hold their own event and now want the same payment.
+            // One worker wants to read the payment and already waits for its lock. Without it, the worker would read
+            // the
+            // old status and wait only when it writes. The other worker waits for the first one.
             LockWaits.awaitBlockedSessions(2);
+            LockWaits.awaitBlockedStatement("select", Duration.ofMillis(2_000));
             blocker.rollback();
         }
         assertThat(first.join()).isTrue();

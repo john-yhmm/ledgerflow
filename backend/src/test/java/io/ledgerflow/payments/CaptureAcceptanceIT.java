@@ -1,6 +1,7 @@
 package io.ledgerflow.payments;
 
 import static io.ledgerflow.testing.Rejection.NOT_NULL_VIOLATION;
+import static io.ledgerflow.testing.Rejection.RESTRICT_VIOLATION;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +42,12 @@ class CaptureAcceptanceIT extends DatabaseTest {
 
     @Autowired
     CaptureAcceptance acceptance;
+
+    @Autowired
+    Suspense suspense;
+
+    @Autowired
+    Payments payments;
 
     @Autowired
     TransactionTemplate transaction;
@@ -138,6 +145,101 @@ class CaptureAcceptanceIT extends DatabaseTest {
         }
 
         assertThat(answers.map(CompletableFuture::join)).containsExactlyInAnyOrder(204, 409);
+        expectCaptures(90_000);
+        expectReleases(1);
+    }
+
+    /** In another order, a worker and an acceptance would each wait for what the other one holds. */
+    @Test
+    void an_acceptance_that_waits_for_the_reports_does_not_hold_the_payment_yet() {
+        registerPayment("pay_1", 100_000);
+        quarantine("msg_1", captured("pay_1", 90_000));
+
+        var answer = transaction.execute(status -> {
+            suspense.lock("simpay", new EventFacts(null, "pay_1", null, null, null));
+            var waiting = answerTo("msg_1");
+            LockWaits.awaitOneBlockedSession();
+            assertThat(payments.findByProviderAndProviderPaymentId("simpay", "pay_1"))
+                    .isPresent();
+            return waiting;
+        });
+
+        assertThat(answer.join()).isEqualTo(204);
+        expectCaptures(90_000);
+        expectReleases(1);
+    }
+
+    /** Events from before the suspense account, or whose booking failed. There is nothing to release. */
+    @Test
+    void money_that_was_never_booked_to_suspense_can_be_accepted() {
+        registerPayment("pay_1", 100_000);
+        storeWithoutBooking("'2026-12-01T03:00:00Z'");
+
+        accept("msg_1", ACCEPT_900).expectStatus().isNoContent();
+
+        expectCaptures(90_000);
+    }
+
+    /** Older events were stored without their time. A requeue reads it again. */
+    @Test
+    void an_event_without_its_time_has_to_be_requeued_first() {
+        registerPayment("pay_1", 100_000);
+        storeWithoutBooking("NULL");
+
+        expectRefusal("msg_1", ACCEPT_900, "EVENT_CANNOT_BE_ACCEPTED");
+
+        post("/api/v1/provider-events/{id}/requeue", eventId("msg_1"), "{\"reason\": \"read again\"}")
+                .expectStatus()
+                .isNoContent();
+        worker.processNext();
+        accept("msg_1", ACCEPT_900).expectStatus().isNoContent();
+
+        expectCaptures(90_000);
+        expectReleases(1);
+    }
+
+    /** Both are 900.00, so only the time tells that the second one is other money. */
+    @Test
+    void accepting_one_of_two_captures_does_not_hide_the_other() {
+        registerPayment("pay_1", 100_000);
+        storeWithoutBooking("'2026-12-01T03:00:00Z'");
+        asSuperuser("""
+                INSERT INTO payments.provider_event
+                    (id, provider, webhook_id, body, sent_at, signature, key_id, correlation_id, status, reason_code,
+                     finished_at, event_type, provider_payment_id, reported_amount_minor, reported_currency, occurred_at)
+                SELECT gen_random_uuid(), provider, 'msg_2', '', sent_at, signature, key_id, gen_random_uuid(), status,
+                       reason_code, finished_at, event_type, provider_payment_id, reported_amount_minor,
+                       reported_currency, occurred_at + interval '5 minutes'
+                FROM payments.provider_event""");
+
+        accept("msg_1", ACCEPT_900).expectStatus().isNoContent();
+
+        http.get()
+                .uri("/api/v1/provider-events?status=QUARANTINED")
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .exchange()
+                .expectBody()
+                .json("""
+                        {"capturesNotInLedger": [{"currency": "THB", "amountMinor": 90000}]}""");
+        expectCaptures(90_000);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "captured_amount_minor = 100000",
+                "captured_at = now()",
+                "status = 'PENDING', captured_at = NULL, captured_amount_minor = NULL"
+            })
+    void what_was_captured_is_decided_once(String change) {
+        registerPayment("pay_1", 100_000);
+        quarantine("msg_1", captured("pay_1", 90_000));
+        accept("msg_1", ACCEPT_900).expectStatus().isNoContent();
+
+        assertThat(Rejection.of(() ->
+                        database.sql("UPDATE payments.payment SET " + change).update()))
+                .isEqualTo(new Rejection(RESTRICT_VIOLATION, "payment_captured_once"));
+
         expectCaptures(90_000);
         expectReleases(1);
     }
@@ -386,6 +488,16 @@ class CaptureAcceptanceIT extends DatabaseTest {
         expectCaptures(90_000);
         expectReleases(1);
         expectCorrections(1);
+    }
+
+    /** A quarantined event as an older version left it: without a row in unmatched_capture. */
+    private void storeWithoutBooking(String occurredAt) {
+        deliver("msg_1", captured("pay_1", 90_000));
+        asSuperuser("""
+                UPDATE payments.provider_event
+                SET status = 'QUARANTINED', reason_code = 'AMOUNT_MISMATCH', attempts = 1, finished_at = now(),
+                    event_type = 'payment.captured', provider_payment_id = 'pay_1', reported_amount_minor = 90000,
+                    reported_currency = 'THB', occurred_at = %s""".formatted(occurredAt));
     }
 
     private void quarantine(String webhookId, String body) {

@@ -1,6 +1,7 @@
 package io.ledgerflow.payments;
 
 import static io.ledgerflow.testing.Rejection.CHECK_VIOLATION;
+import static io.ledgerflow.testing.Rejection.RESTRICT_VIOLATION;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -287,6 +288,95 @@ class SuspenseIT extends DatabaseTest {
         expectSuspense(amount);
     }
 
+    /**
+     * The contract says that the same event always has the same time. Two impossible times are therefore two captures,
+     * and neither of them is the one with a good time.
+     */
+    @Test
+    void captures_with_impossible_times_are_not_released_by_another_capture() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000).replace("2026", "2999"));
+        deliver("msg_2", captured("pay_1", 100_000).replace("2026", "2998"));
+        processAll();
+
+        deliver("msg_3", captured("pay_1", 100_000));
+        worker.processNext();
+
+        assertThat(status("msg_3")).isEqualTo("PROCESSED");
+        expectCaptures(100_000);
+        expectSuspense(100_000, 100_000);
+    }
+
+    @Test
+    void an_impossible_time_is_other_money_than_the_capture_we_know() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000).replace("2026", "2999"));
+
+        processAll();
+
+        assertThat(status("msg_2")).isEqualTo("QUARANTINED TIME_IN_FUTURE");
+        expectCaptures(100_000);
+        expectSuspense(100_000);
+    }
+
+    /** The clock of the provider was ahead. Reported again later, the same time is possible. */
+    @Test
+    void a_time_that_was_impossible_at_first_is_still_the_same_capture_later() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000).replace("T03:00", "T03:20"));
+        asSuperuser("UPDATE payments.provider_event SET received_at = '2026-12-01T03:00:00Z'");
+        worker.processNext();
+        assertThat(status("msg_1")).isEqualTo("QUARANTINED TIME_IN_FUTURE");
+        deliver("msg_2", captured("pay_1", 100_000));
+        worker.processNext();
+
+        deliver("msg_3", captured("pay_1", 100_000).replace("T03:00", "T03:20"));
+        worker.processNext();
+
+        assertThat(status("msg_3")).isEqualTo("QUARANTINED SECOND_CAPTURE");
+        expectCaptures(100_000);
+        expectSuspense(100_000);
+    }
+
+    /** Until the payment is captured, nobody can tell that both reports mean the same money. */
+    @Test
+    void reports_with_and_without_a_time_are_both_released_by_their_capture() {
+        deliver("msg_1", captured("pay_1", 100_000).replace("timestamp", "time"));
+        deliver("msg_2", captured("pay_1", 100_000));
+        useUpAllAttempts();
+        assertThat(openCaptures()).isEqualTo(2);
+        registerPayment("pay_1", 100_000);
+
+        requeue("msg_2");
+        worker.processNext();
+
+        expectCaptures(100_000);
+        expectReleases(2);
+    }
+
+    /** Whoever looks for the capture before waiting would not see one that was made in the meantime. */
+    @Test
+    void whether_the_money_is_captured_is_decided_after_waiting() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000));
+        var capturing = inbox.claimNext().orElseThrow();
+        var givenUp = inbox.claimNext().orElseThrow();
+
+        var second = transaction.execute(status -> {
+            suspense.lock("simpay", factsOf(capturing));
+            var givingUp = CompletableFuture.runAsync(
+                    () -> suspense.quarantine(givenUp, factsOf(givenUp), Reason.ATTEMPTS_EXHAUSTED, null));
+            LockWaits.awaitOneBlockedSession();
+            registerPayment("pay_1", 100_000);
+            processor.process(capturing, (Understood) EventReader.read(capturing.body(), capturing.receivedAt()));
+            return givingUp;
+        });
+
+        second.join();
+        expectCaptures(100_000);
+    }
+
     /** Payment ids are only unique within one provider. */
     @Test
     void the_same_payment_id_at_another_provider_is_other_money_and_stays_in_suspense() {
@@ -504,6 +594,29 @@ class SuspenseIT extends DatabaseTest {
         expectSuspense(50_000);
     }
 
+    /** The same payment and amount at another time, and only the first one is booked. */
+    @Test
+    void a_capture_in_suspense_does_not_hide_one_at_another_time_that_is_not() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 90_000));
+        worker.processNext();
+        asSuperuser("""
+                INSERT INTO payments.provider_event
+                    (id, provider, webhook_id, body, sent_at, signature, key_id, correlation_id, status, reason_code,
+                     finished_at, event_type, provider_payment_id, reported_amount_minor, reported_currency, occurred_at)
+                SELECT gen_random_uuid(), provider, 'msg_2', '', sent_at, signature, key_id, gen_random_uuid(), status,
+                       'DATABASE_REJECTED', finished_at, event_type, provider_payment_id, reported_amount_minor,
+                       reported_currency, occurred_at + interval '5 minutes'
+                FROM payments.provider_event""");
+
+        list().expectBody().json("""
+                        {"capturesInSuspense": [{"currency": "THB", "amountMinor": 90000}],
+                         "capturesNotInLedger": [{"currency": "THB", "amountMinor": 90000}],
+                         "events": [{"webhookId": "msg_1", "inSuspense": true},
+                                    {"webhookId": "msg_2", "inSuspense": false}]}""");
+        expectSuspense(90_000);
+    }
+
     @ParameterizedTest
     @CsvSource(
             quoteCharacter = '"',
@@ -515,7 +628,7 @@ class SuspenseIT extends DatabaseTest {
     void the_database_refuses_rows_that_mean_nothing(String payment, String event, int amount, String constraint) {
         deliver("msg_1", captured("pay_1", 100_000));
         var row = "INSERT INTO payments.unmatched_capture (id, provider, provider_payment_id, unreadable_in_event,"
-                + " time_is_usable, amount_minor, currency) VALUES (gen_random_uuid(), 'simpay', %s, %s, false, %d, 'THB')";
+                + " amount_minor, currency) VALUES (gen_random_uuid(), 'simpay', %s, %s, %d, 'THB')";
 
         assertThat(Rejection.of(() ->
                         database.sql(row.formatted(payment, event, amount)).update()))
@@ -576,6 +689,35 @@ class SuspenseIT extends DatabaseTest {
                         {"count": 1, "capturesInSuspense": [],
                          "capturesNotInLedger": [{"currency": "THB", "amountMinor": 90000}],
                          "events": [{"inSuspense": false}]}""");
+
+        // Once the cause is gone, a requeue books the money.
+        requeue("msg_1");
+        worker.processNext();
+        expectSuspense(90_000);
+    }
+
+    /** The payment is captured with the same amount, but at another time. That does not make this money disappear. */
+    @Test
+    void a_second_charge_that_could_not_be_booked_is_still_shown() throws SQLException {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        worker.processNext();
+        deliver("msg_2", captured("pay_1", 100_000).replace("T03:00", "T03:07"));
+        failAtCommit("INSERT ON payments.unmatched_capture");
+        try {
+            for (var attempt = 1; attempt <= 10; attempt++) {
+                worker.processNext();
+                makeEventsDue();
+            }
+        } finally {
+            asOwner("DROP FUNCTION payments.fail_at_commit() CASCADE");
+        }
+
+        assertThat(status("msg_2")).isEqualTo("QUARANTINED ATTEMPTS_EXHAUSTED");
+        list().expectBody().json("""
+                        {"capturesInSuspense": [],
+                         "capturesNotInLedger": [{"currency": "THB", "amountMinor": 100000}]}""");
+        expectCaptures(100_000);
     }
 
     @Test
@@ -598,6 +740,23 @@ class SuspenseIT extends DatabaseTest {
                 .jsonPath("$.events[*].inSuspense")
                 .isEqualTo(List.of(true, true, true, false));
         expectSuspense(90_000, 5_000);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NULL", "now() + interval '1 day'"})
+    void a_release_is_decided_once(String change) {
+        deliver("msg_1", captured("pay_1", 100_000));
+        useUpAllAttempts();
+        registerPayment("pay_1", 100_000);
+        requeue("msg_1");
+        worker.processNext();
+
+        assertThat(Rejection.of(() -> database.sql("UPDATE payments.unmatched_capture SET released_at = " + change)
+                        .update()))
+                .isEqualTo(new Rejection(RESTRICT_VIOLATION, "unmatched_capture_released_once"));
+
+        expectCaptures(100_000);
+        expectReleases(1);
     }
 
     private void processAll() {

@@ -40,7 +40,7 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                                 + "next_attempt_at,occurred_at,provider_payment_id,reason_code,reported_amount_minor,"
                                 + "reported_currency,status",
                         "payments.unmatched_capture INSERT amount_minor,currency,id,occurred_at,provider,"
-                                + "provider_payment_id,time_is_usable,unreadable_in_event",
+                                + "provider_payment_id,unreadable_in_event",
                         "payments.unmatched_capture UPDATE released_at");
     }
 

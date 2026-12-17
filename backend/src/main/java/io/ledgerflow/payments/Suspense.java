@@ -46,9 +46,8 @@ class Suspense {
     void quarantine(Claim claim, EventFacts facts, Reason reason, String error) {
         if (inbox.quarantine(claim, facts, reason, error) && reportsMoneyWeCanBook(facts)) {
             lock(claim.provider(), facts);
-            var timeIsUsable = EventReader.problemWithTime(facts.occurredAt(), claim.receivedAt()) == null;
-            if (!isCaptured(claim.provider(), facts, timeIsUsable)) {
-                book(claim, facts, timeIsUsable);
+            if (!isCaptured(claim.provider(), facts)) {
+                book(claim, facts);
             }
         }
     }
@@ -79,22 +78,21 @@ class Suspense {
                 && BOOKED_CURRENCY.equals(facts.currency());
     }
 
-    private boolean isCaptured(String provider, EventFacts facts, boolean timeIsUsable) {
+    private boolean isCaptured(String provider, EventFacts facts) {
         return facts.paymentId() != null
                 && payments.findByProviderAndProviderPaymentId(provider, facts.paymentId())
-                        .filter(payment -> payment.isCapturedWith(
-                                Money.thb(facts.amountMinor()), timeIsUsable ? facts.occurredAt() : null))
+                        .filter(payment -> payment.isCapturedWith(Money.thb(facts.amountMinor()), facts.occurredAt()))
                         .isPresent();
     }
 
     /** Several webhooks may report one capture. The unique key decides which of them books it. */
-    private void book(Claim claim, EventFacts facts, boolean timeIsUsable) {
+    private void book(Claim claim, EventFacts facts) {
         var id = UUID.randomUUID();
         var isNew = database.sql("""
                         INSERT INTO payments.unmatched_capture
-                            (id, provider, provider_payment_id, unreadable_in_event, occurred_at, time_is_usable,
-                             amount_minor, currency)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            (id, provider, provider_payment_id, unreadable_in_event, occurred_at, amount_minor,
+                             currency)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT ON CONSTRAINT unmatched_capture_one_per_capture DO NOTHING""")
                         .params(
                                 id,
@@ -102,12 +100,12 @@ class Suspense {
                                 facts.paymentId(),
                                 facts.paymentId() == null ? claim.id() : null,
                                 utc(facts.occurredAt()),
-                                timeIsUsable,
                                 facts.amountMinor(),
                                 facts.currency())
                         .update()
                 == 1;
         if (isNew) {
+            var timeIsUsable = EventReader.problemWithTime(facts.occurredAt(), claim.receivedAt()) == null;
             ledger.postUnmatchedCapture(new UnmatchedCapture(
                     id,
                     Money.thb(facts.amountMinor()),
@@ -131,14 +129,18 @@ class Suspense {
         }
     }
 
-    /** A capture at another time stays in suspense: the customer may have been charged twice. */
+    /**
+     * A capture at another time stays in suspense, because the customer may have been charged twice. This also holds for a
+     * time that cannot be true: the same capture always has the same time. Only without any time, payment and amount have
+     * to be enough.
+     */
     private List<UUID> release(Payment payment) {
         var amount = payment.capturedAmount();
         return database.sql("""
                         UPDATE payments.unmatched_capture
                         SET released_at = now()
                         WHERE provider = ? AND provider_payment_id = ? AND amount_minor = ? AND currency = ?
-                          AND (occurred_at = ? OR NOT time_is_usable) AND released_at IS NULL
+                          AND (occurred_at = ? OR occurred_at IS NULL) AND released_at IS NULL
                         RETURNING id""")
                 .params(
                         payment.provider(),

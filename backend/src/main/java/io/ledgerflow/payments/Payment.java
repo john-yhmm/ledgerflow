@@ -138,7 +138,7 @@ class Payment {
     /**
      * Whether a report describes the capture that we know already.
      *
-     * @param at null if the report gives no usable time. Payment and amount then have to be enough.
+     * @param at null if the report gives no time. Payment and amount then have to be enough.
      */
     boolean isCapturedWith(Money amount, Instant at) {
         return status == PaymentStatus.CAPTURED

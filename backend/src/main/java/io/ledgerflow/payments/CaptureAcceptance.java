@@ -67,9 +67,13 @@ class CaptureAcceptance {
                 .log("Accepting a capture with another amount than registered");
     }
 
-    /** AMOUNT_MISMATCH means that the report is clear and its payment is known. Only amount or currency differ. */
+    /**
+     * AMOUNT_MISMATCH means that the report is clear and its payment is known. Only amount or currency differ. Events from
+     * older versions may lack their time; a requeue reads it again.
+     */
     private static boolean canBeAccepted(Quarantined event) {
         return Reason.AMOUNT_MISMATCH.name().equals(event.reasonCode())
-                && Suspense.BOOKED_CURRENCY.equals(event.facts().currency());
+                && Suspense.BOOKED_CURRENCY.equals(event.facts().currency())
+                && event.facts().occurredAt() != null;
     }
 }

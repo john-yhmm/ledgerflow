@@ -123,20 +123,18 @@ class JournalConstraintsIT extends DatabaseTest {
 
     /** Money on 2100 is held for a payment. Without one, nobody would know whom it belongs to. */
     @Test
-    void only_suspense_entries_may_leave_the_payment_open() throws SQLException {
+    void only_the_accounts_of_a_suspense_entry_may_leave_the_payment_open() throws SQLException {
         assertThat(Rejection.of(() -> commit(Role.APP, journal -> {
                     var entry = journal.entry(100_000);
                     journal.lineWithoutPayment(entry, 1, "1100", "D", 100_000);
                     journal.lineWithoutPayment(entry, 2, "2100", "C", 100_000);
                 })))
                 .isEqualTo(new Rejection(CHECK_VIOLATION, "journal_line_payment_known"));
-        // Reaches the balance check, so the lines themselves were accepted.
-        assertThat(Rejection.of(() -> commit(Role.APP, journal -> {
-                    var entry = journal.entry(100_001);
-                    journal.lineWithoutPayment(entry, 1, "1100", "D", 100_000);
-                    journal.lineWithoutPayment(entry, 2, "2900", "C", 100_000);
-                })))
-                .isEqualTo(UNBALANCED);
+
+        commit(Role.APP, journal -> journal.suspense(100_000));
+
+        expectCapturesWithoutPayments();
+        expectSuspense(100_000);
     }
 
     @ParameterizedTest

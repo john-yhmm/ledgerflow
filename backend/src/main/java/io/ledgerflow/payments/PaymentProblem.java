@@ -42,7 +42,7 @@ final class PaymentProblem extends ErrorResponseException {
 
     static PaymentProblem eventNotQuarantined() {
         return new PaymentProblem(
-                HttpStatus.CONFLICT, "EVENT_NOT_QUARANTINED", "Only a quarantined event can be requeued.", null);
+                HttpStatus.CONFLICT, "EVENT_NOT_QUARANTINED", "This is only possible for a quarantined event.", null);
     }
 
     static PaymentProblem eventCannotBeAccepted() {

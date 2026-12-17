@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The checker must be able to fail. Each test corrupts the ledger in one way, inside a transaction that is undone. */
@@ -195,11 +196,32 @@ class LedgerOracleIT extends DatabaseTest {
         assertThatThrownBy(() -> LedgerOracle.checkReleases(superuser, 0)).hasMessageContaining("releases");
     }
 
+    /** The capture came from suspense, so it counts on the day of the release and not on its own. */
+    @ParameterizedTest
+    @CsvSource({"2026-12-05, true", "2026-12-01, false", "2026-12-06, false"})
+    void a_capture_from_suspense_counts_on_the_day_of_its_release(String day, boolean accepted) throws SQLException {
+        storePaymentAndEvent();
+        run("UPDATE ledger.journal_entry SET accounting_date = '%s'".formatted(day));
+        run("""
+                INSERT INTO ledger.journal_entry (id, posting_type, source_id, currency, total_minor, effective_at,
+                                                  accounting_date, correlation_id, posted_at, revision)
+                SELECT gen_random_uuid(), 'UNMATCHED_CAPTURE', gen_random_uuid(), 'THB', 100000, effective_at,
+                       '2026-12-05', correlation_id, '2026-12-05T10:00+07', 2
+                FROM ledger.journal_entry""");
+
+        if (accepted) {
+            assertThatCode(() -> LedgerOracle.checkPayments(superuser)).doesNotThrowAnyException();
+        } else {
+            assertThatThrownBy(() -> LedgerOracle.checkPayments(superuser))
+                    .hasMessageContaining("payments that are not");
+        }
+    }
+
     private void storeSuspense() throws SQLException {
         run("""
                 INSERT INTO payments.unmatched_capture
-                    (id, provider, provider_payment_id, occurred_at, time_is_usable, amount_minor, currency)
-                VALUES ('00000000-0000-0000-0000-000000000003', 'simpay', 'pay_2', '2026-12-01T10:00+07', true, 90000,
+                    (id, provider, provider_payment_id, occurred_at, amount_minor, currency)
+                VALUES ('00000000-0000-0000-0000-000000000003', 'simpay', 'pay_2', '2026-12-01T10:00+07', 90000,
                         'THB')""");
         run("""
                 WITH entry AS (

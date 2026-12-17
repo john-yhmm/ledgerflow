@@ -101,20 +101,21 @@ class QuarantineIT extends DatabaseTest {
 
     @Test
     void the_list_shows_what_is_quarantined_and_how_much_money_is_not_in_the_ledger() {
-        registerPayment("pay_1", 100_000);
+        var payment = registerPayment("pay_1", 100_000);
         registerPayment("pay_2", 5_000);
         deliver("msg_1", captured("pay_1", 100_001));
         // The same capture under another id is the same money and must not be counted twice.
         deliver("msg_2", captured("pay_1", 100_001));
         deliver("msg_3", captured("pay_2", 7_000));
         deliver("msg_4", captured("pay_2", 5_000).replace("THB", "USD"));
+        deliver("msg_4b", captured("pay_2", 5_000).replace("THB", "USD"));
         deliver("msg_5", captured("pay_2", 5_000).replace("5000", "50.00"));
         deliver("msg_6", "not JSON");
         deliver("msg_7", authorized("pay_2"));
         while (worker.processNext()) {}
 
         list().expectStatus().isOk().expectBody().json("""
-                        {"count": 6,
+                        {"count": 7,
                          "capturesInSuspense": [{"currency": "THB", "amountMinor": 107001}],
                          "capturesNotInLedger": [{"currency": "USD", "amountMinor": 5000}],
                          "unclear": 2,
@@ -122,22 +123,24 @@ class QuarantineIT extends DatabaseTest {
                            {"provider": "simpay", "webhookId": "msg_1", "reasonCode": "AMOUNT_MISMATCH",
                             "eventType": "payment.captured", "providerPaymentId": "pay_1",
                             "reportedAmountMinor": 100001, "reportedCurrency": "THB", "attempts": 1,
-                            "occurredAt": "2026-12-01T03:00:00Z", "paymentStatus": "PENDING"},
+                            "occurredAt": "2026-12-01T03:00:00Z", "paymentStatus": "PENDING",
+                            "registeredAmountMinor": 100000, "paymentId": "%s"},
                            {"webhookId": "msg_2"}, {"webhookId": "msg_3"}, {"webhookId": "msg_4"},
+                           {"webhookId": "msg_4b"},
                            {"webhookId": "msg_5", "reasonCode": "AMOUNT_INVALID", "reportedAmountMinor": null},
                            {"webhookId": "msg_6", "reasonCode": "UNREADABLE", "eventType": null,
-                            "paymentStatus": null}]}""");
+                            "paymentStatus": null}]}""".formatted(payment));
         expectSuspense(100_001, 7_000);
     }
 
-    @Test
-    void different_payments_without_a_readable_id_are_not_mistaken_for_one() {
-        deliver("msg_1", captured("pay.1", 50_000));
-        deliver("msg_2", captured("pay.2", 50_000));
+    @ParameterizedTest
+    @ValueSource(strings = {"THB", "USD"})
+    void different_payments_without_a_readable_id_are_not_mistaken_for_one(String currency) {
+        deliver("msg_1", captured("pay.1", 50_000).replace("THB", currency));
+        deliver("msg_2", captured("pay.2", 50_000).replace("THB", currency));
         while (worker.processNext()) {}
 
-        expectInSuspense("100000");
-        expectSuspense(50_000, 50_000);
+        expectTwiceFiftyThousand(currency);
     }
 
     @Test
@@ -159,15 +162,15 @@ class QuarantineIT extends DatabaseTest {
         expectNotInLedger("200000");
     }
 
-    @Test
-    void two_captures_of_one_payment_at_different_times_are_money_twice() {
+    @ParameterizedTest
+    @ValueSource(strings = {"THB", "USD"})
+    void two_captures_of_one_payment_at_different_times_are_money_twice(String currency) {
         registerPayment("pay_1", 100_000);
-        deliver("msg_1", captured("pay_1", 50_000));
-        deliver("msg_2", captured("pay_1", 50_000).replace("T03:00", "T03:05"));
+        deliver("msg_1", captured("pay_1", 50_000).replace("THB", currency));
+        deliver("msg_2", captured("pay_1", 50_000).replace("T03:00", "T03:05").replace("THB", currency));
         while (worker.processNext()) {}
 
-        expectInSuspense("100000");
-        expectSuspense(50_000, 50_000);
+        expectTwiceFiftyThousand(currency);
     }
 
     @Test
@@ -467,6 +470,16 @@ class QuarantineIT extends DatabaseTest {
                         "SELECT count(*) AS rows FROM audit.operator_action WHERE action = 'PROVIDER_EVENT_REQUEUED'")
                 .getFirst()
                 .get("rows");
+    }
+
+    /** Baht is in suspense. Other currencies are not in the books, and the list has to count them by itself. */
+    private void expectTwiceFiftyThousand(String currency) {
+        if (currency.equals("THB")) {
+            expectInSuspense("100000");
+            expectSuspense(50_000, 50_000);
+        } else {
+            expectNotInLedger("100000");
+        }
     }
 
     private void expectNotInLedger(String amount) {

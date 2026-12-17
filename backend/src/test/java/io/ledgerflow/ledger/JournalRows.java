@@ -106,6 +106,23 @@ final class JournalRows {
         }
     }
 
+    /** A correct entry for money that could not be matched. */
+    UUID suspense(long amount) throws SQLException {
+        var entry = UUID.randomUUID();
+        try (var insert = connection.prepareStatement("""
+                INSERT INTO ledger.journal_entry
+                    (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id)
+                VALUES (?, 'UNMATCHED_CAPTURE', gen_random_uuid(), 'THB', ?, '2026-12-01T10:00:00+07:00', '2026-12-01',
+                        gen_random_uuid())""")) {
+            insert.setObject(1, entry);
+            insert.setLong(2, amount);
+            insert.executeUpdate();
+        }
+        lineWithoutPayment(entry, 1, "1100", "D", amount);
+        lineWithoutPayment(entry, 2, "2900", "C", amount);
+        return entry;
+    }
+
     /** A correct capture entry. */
     UUID capture(long amount) throws SQLException {
         return capture(amount, UUID.randomUUID(), 1);
