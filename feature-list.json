@@ -16,7 +16,8 @@
         {
           "step": "./init.sh creates .env only if it is missing, starts PostgreSQL, migrates, and ends with a healthy application",
           "proof": [
-            "manual: 2026-12-17, ./init.sh in an empty copy of the repository with its own database, and twice in the owner's checkout; .env unchanged by the second run"
+            "manual: 2026-12-17, ./init.sh in an empty copy of the repository with its own database, and twice in the owner's checkout; .env unchanged by the second run",
+            "manual: 2026-12-17, ./init.sh in the owner's checkout with an older .env and only V1 applied; the missing values were added, V2 to V16 ran, and the application was healthy"
           ]
         },
         {

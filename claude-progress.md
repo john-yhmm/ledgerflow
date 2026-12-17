@@ -19,6 +19,7 @@ Newest first. Only results that were produced by running something are listed as
 - **Licence:** the repository is public without one, which means all rights reserved.
 - **`paymentVersion`** in the notification has no use until there is a second kind of event.
 - **Day of a correction:** it counts on the day it is made, also across a month or year end. Approved by the owner with the plan for LF-011, not reviewed by an accountant.
+- **Day of a release from suspense:** the same rule. Approved with the plan for LF-012, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
 
 ### Known problems
@@ -54,9 +55,13 @@ Newest first. Only results that were produced by running something are listed as
 - `./scripts/verify.sh full`: FULL PASS, 160 unit tests and 471 database tests.
 - 74 changes to the code and migrations, one at a time: 73 noticed, 1 makes no difference (explained in the note).
 - Upgrades of populated throwaway databases, and the whole way through the API by hand, before the review fixes.
+- In the owner's own checkout, with the final version: `V2` to `V16`, `./init.sh` (added the webhook secrets and the merchant address to `.env`), then the demo, a wrong amount from suspense to acceptance, a late registration, history, correction refused for a correct entry, metrics, access without a password. All as documented, no error in the log. The application was stopped afterwards.
+
+**Scripts**
+- `init.sh` and `scripts/migrate.sh` refuse to migrate while something uses port 8080. Tried with a program that answers, one that is frozen, and none.
 
 **Needs action on existing checkouts**
-- Stop the application, run `./scripts/migrate.sh`, start the new version. Then requeue the events that were quarantined before, so that their money is booked.
+- Stop the application, run `./init.sh`, start the new version. Then requeue the events that were quarantined before, so that their money is booked. Done in the owner's checkout, where there were no old events.
 
 ## 2026-12-17: correction of wrong entries (LF-011)
 

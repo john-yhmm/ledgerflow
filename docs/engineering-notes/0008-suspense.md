@@ -67,6 +67,7 @@ The two times were measured once, on the developer's machine with PostgreSQL 18.
 - Two early runs showed more than 20 wrong failures. The cause was my tool, which reused old compiled classes. It now builds from scratch every time.
 - Upgrade to `V15` of a throwaway database with 500 payments: no posted line and no registered amount changed, and the captured amounts were filled in. `V16` ran on 30,000 unmatched captures.
 - By hand in a throwaway copy, before the review fixes: captures quarantined on the old version, upgraded, requeued, registered late, accepted. 2900 went from 0 to 1,600.00 and back to 0.
+- By hand with the final version: a wrong amount in suspense, accepted, and a late registration.
 
 ## Limits
 

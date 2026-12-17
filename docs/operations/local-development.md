@@ -12,6 +12,13 @@ JDK 25, Docker, and `git`, `jq`, `curl`, `openssl`, `python3`. Maven is not need
 
 It checks the tools, writes `.env` with generated secrets, starts PostgreSQL, runs the migrations, builds the application and starts it once to see that it becomes healthy. Run it again at any time. It adds missing values to `.env` and never changes existing ones.
 
+## After an update of the code
+
+1. Stop the application.
+2. Run `./init.sh`. It adds settings that are new, runs new migrations and starts the application once as a test. It refuses to run while something uses port 8080. `./scripts/migrate.sh` alone is enough only if no settings are new.
+3. Start the application again.
+4. Read the newest entries in `claude-progress.md` under "Needs action on existing checkouts".
+
 ## Daily use
 
 | Task | Command |
@@ -91,7 +98,7 @@ docker compose exec postgres psql --username=ledgerflow_app ledgerflow
 |---|---|
 | `password authentication failed` | `.env` was deleted and created again, but the database still has the old passwords. Delete the local database and run `./init.sh`. |
 | `Committed migrations never change` | A committed migration was edited. Restore it with `git checkout -- <file>` and add a new migration. |
-| `Something already answers on 127.0.0.1:8080` | Another program uses the port. Stop it. |
-| `Could not resolve placeholder 'LEDGERFLOW_...'` | `.env` is older than the code. Run `./init.sh`; it adds what is missing. |
+| `Something is running on 127.0.0.1:8080` | The application or another program uses the port. Stop it. Migrations never run while the application is running. |
+| `Could not resolve placeholder 'LEDGERFLOW_...'`, or `Failed to bind properties` with a value like `${LEDGERFLOW_...}` | `.env` is older than the code. Run `./init.sh`; it adds what is missing. |
 | `relation ... does not exist` or a schema validation error at start | New migrations have not run. Run `./scripts/migrate.sh`. |
 | Changes in `backend/db/bootstrap` have no effect | That script runs only when the database is created. Delete the local database and run `./init.sh`. |

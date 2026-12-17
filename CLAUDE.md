@@ -14,9 +14,9 @@ It is a simulation. Synthetic data only: no real money, cards, customers or prov
 
 | Command | What it does |
 |---|---|
-| `./init.sh` | Checks tools, creates `.env` if missing, starts PostgreSQL, migrates, smoke-tests the app |
+| `./init.sh` | Checks tools, adds missing values to `.env`, starts PostgreSQL, migrates, smoke-tests the app. Also after an update. The app must be stopped. |
 | `./scripts/run-app.sh` | Runs the app on http://127.0.0.1:8080 |
-| `./scripts/migrate.sh` | Runs new migrations as the owner role |
+| `./scripts/migrate.sh` | Runs new migrations as the owner role. The app must be stopped. |
 | `./scripts/demo.sh` | Plays a difficult payment against the running app and checks the result |
 | `./scripts/verify.sh quick` | Format, compile, unit tests, module rules. No Docker. **Partial: never proof that a feature works.** |
 | `./scripts/verify.sh full` | Everything, on real PostgreSQL. Required before a feature counts as done. |

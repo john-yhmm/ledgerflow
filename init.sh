@@ -11,6 +11,7 @@ for tool in git docker jq curl openssl python3; do
 done
 require_java_25
 require_docker
+require_application_stopped
 echo "ok"
 
 echo "== Secrets (.env)"
@@ -40,9 +41,6 @@ echo "== Migrations"
 ./scripts/migrate.sh
 
 echo "== Start the application once"
-if curl -s -o /dev/null http://127.0.0.1:8080/; then
-  fail "Something already answers on 127.0.0.1:8080. Stop it and run ./init.sh again."
-fi
 log=$(mktemp)
 ./scripts/run-app.sh >"$log" 2>&1 &
 app=$!
