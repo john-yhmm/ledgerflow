@@ -17,7 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class PaymentCaptureHistoryController {
 
-    /** @param entries the oldest first. The last one counts; the others cancel each other out. */
+    /** @param entries the oldest first. If the last one is a posting, it counts; those before it cancel each
+     *     other out. If it is a reversal, nothing counts. */
     record History(UUID paymentId, List<Entry> entries) {}
 
     record Entry(
@@ -45,12 +46,13 @@ class PaymentCaptureHistoryController {
                     posted.postedAt(),
                     entry.correlationId(),
                     entry.lines().stream()
-                            .map(line -> new Line(line.accountCode(), line.side(), line.amountMinor()))
+                            .map(line ->
+                                    new Line(line.accountCode(), line.side(), line.amountMinor(), line.paymentId()))
                             .toList());
         }
     }
 
-    record Line(String accountCode, Side side, long amountMinor) {}
+    record Line(String accountCode, Side side, long amountMinor, UUID paymentId) {}
 
     private final Journal journal;
 

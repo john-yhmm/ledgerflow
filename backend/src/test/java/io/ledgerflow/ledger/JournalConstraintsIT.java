@@ -13,6 +13,9 @@ import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class JournalConstraintsIT extends DatabaseTest {
 
     private static final Rejection UNBALANCED = new Rejection(CHECK_VIOLATION, "journal_entry_balanced");
+    private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Bangkok"));
+
     private static final Rejection NO_MIRROR = new Rejection(CHECK_VIOLATION, "journal_entry_reversal_is_mirror");
 
     @FunctionalInterface
@@ -136,7 +141,7 @@ class JournalConstraintsIT extends DatabaseTest {
     }
 
     @Test
-    void a_payment_has_at_most_one_capture_entry() throws SQLException {
+    void a_payment_has_at_most_one_first_capture_entry() throws SQLException {
         var payment = UUID.randomUUID();
         Work capture = journal -> {
             var entry = journal.entry(100_000, payment);
@@ -253,6 +258,16 @@ class JournalConstraintsIT extends DatabaseTest {
                     journal.line(entry, 4, "2100", "C", 500);
                     journal.reversal(100_000, payment, 2);
                 }),
+                new Case("amounts exchanged between two lines", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    journal.line(entry, 1, "1100", "D", 60_000);
+                    journal.line(entry, 2, "1100", "D", 40_000);
+                    journal.line(entry, 3, "2100", "C", 100_000);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 40_000);
+                    journal.line(reversal, 2, "1100", "C", 60_000);
+                    journal.line(reversal, 3, "2100", "D", 100_000);
+                }),
                 new Case("two lines combined into one", journal -> {
                     var entry = journal.entry(100_000, payment, 1);
                     journal.line(entry, 1, "1100", "D", 60_000);
@@ -267,6 +282,110 @@ class JournalConstraintsIT extends DatabaseTest {
                     journal.line(reversal, 2, "2100", "D", 100_000);
                     journal.line(reversal, 3, "1100", "C", 40_000);
                 }));
+    }
+
+    /** Anyone who may insert may also run a deferred check early, and then go on writing. */
+    @ParameterizedTest(name = "{0}, as {1}")
+    @MethodSource("reversalsCheckedTooEarly")
+    void running_the_check_early_does_not_get_around_it(String description, Role role, Work work) {
+        assertThat(Rejection.of(() -> commit(role, work))).isEqualTo(NO_MIRROR);
+    }
+
+    static Stream<Arguments> reversalsCheckedTooEarly() {
+        var payment = UUID.randomUUID();
+        return asBothRoles(
+                new Case("more is reversed than was posted", journal -> {
+                    journal.capture(100_000, payment, 1);
+                    var reversal = journal.entry(100_500, payment, 2);
+                    journal.line(reversal, 1, "1100", "C", 100_000);
+                    journal.line(reversal, 2, "2100", "D", 100_000);
+                    journal.checkReversalsNow();
+                    journal.line(reversal, 3, "1100", "C", 500);
+                    journal.line(reversal, 4, "2100", "D", 500);
+                }),
+                new Case("the original grows after its reversal", journal -> {
+                    var entry = journal.entry(100_500, payment, 1);
+                    journal.line(entry, 1, "1100", "D", 100_000);
+                    journal.line(entry, 2, "2100", "C", 100_000);
+                    journal.reversal(100_000, payment, 2);
+                    journal.checkReversalsNow();
+                    journal.line(entry, 3, "1100", "D", 500);
+                    journal.line(entry, 4, "2100", "C", 500);
+                }),
+                // In the next three, the lines written after the check are on other accounts than their counterparts.
+                new Case("the reversal has no credit yet", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(entry, 1, "2100", "C", 100_000);
+                    journal.line(reversal, 1, "2100", "D", 100_000);
+                    journal.checkReversalsNow();
+                    journal.line(entry, 2, "1100", "D", 100_000);
+                    journal.line(reversal, 2, "2100", "C", 100_000);
+                }),
+                new Case("the reversal has no debit yet", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.line(entry, 1, "1100", "D", 100_000);
+                    journal.line(reversal, 1, "1100", "C", 100_000);
+                    journal.checkReversalsNow();
+                    journal.line(entry, 2, "2100", "C", 100_000);
+                    journal.line(reversal, 2, "1100", "D", 100_000);
+                }),
+                new Case("the original is not finished yet", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    journal.line(entry, 1, "1100", "D", 100_000);
+                    journal.reversal(100_000, payment, 2);
+                    journal.checkReversalsNow();
+                    journal.line(entry, 2, "1100", "C", 100_000);
+                }),
+                new Case("both entries are still empty", journal -> {
+                    var entry = journal.entry(100_000, payment, 1);
+                    var reversal = journal.entry(100_000, payment, 2);
+                    journal.checkReversalsNow();
+                    for (var each : List.of(entry, reversal)) {
+                        journal.line(each, 1, "1100", "D", 100_000);
+                        journal.line(each, 2, "2100", "C", 100_000);
+                    }
+                }));
+    }
+
+    /** What was reported for a day stays true. Two days, because clocks may differ a little around midnight. */
+    @ParameterizedTest
+    @EnumSource(names = {"APP", "OWNER"})
+    void a_correction_cannot_count_on_a_past_day(Role role) throws SQLException {
+        var payment = UUID.randomUUID();
+        var past = TODAY.minusDays(2);
+        var backdated = new Rejection(CHECK_VIOLATION, "journal_entry_correction_not_backdated");
+        commit(role, journal -> journal.captureOn(LocalDate.parse("2026-12-01"), payment, 1));
+
+        assertThat(Rejection.of(() -> commit(role, journal -> journal.reversalOn(past, payment, 2))))
+                .isEqualTo(backdated);
+        commit(role, journal -> journal.reversalOn(TODAY, payment, 2));
+        assertThat(Rejection.of(() -> commit(role, journal -> journal.captureOn(past, payment, 3))))
+                .isEqualTo(backdated);
+        commit(role, journal -> journal.captureOn(TODAY, payment, 3));
+
+        expectCapturesWithoutPayments(100_000);
+        expectCorrections(1);
+    }
+
+    /** Otherwise the days between the two would show money that left without ever having arrived. */
+    @ParameterizedTest
+    @EnumSource(names = {"APP", "OWNER"})
+    void a_reversal_cannot_count_before_the_entry_it_reverses(Role role) throws SQLException {
+        var payment = UUID.randomUUID();
+        var future = TODAY.plusYears(1);
+        commit(role, journal -> journal.captureOn(future, payment, 1));
+
+        assertThat(Rejection.of(() -> commit(role, journal -> journal.reversalOn(future.minusDays(1), payment, 2))))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, "journal_entry_reversal_not_before_original"));
+        commit(role, journal -> {
+            journal.reversalOn(future, payment, 2);
+            journal.captureOn(TODAY, payment, 3);
+        });
+
+        expectCapturesWithoutPayments(100_000);
+        expectCorrections(1);
     }
 
     /** Only THB exists today. The comparison must already hold on the day a second currency is added. */
@@ -293,7 +412,7 @@ class JournalConstraintsIT extends DatabaseTest {
     static Stream<String> changesToPostedRows() {
         return Stream.of(
                 "UPDATE ledger.journal_entry SET total_minor = 1",
-                "UPDATE ledger.journal_entry SET revision = 2",
+                "UPDATE ledger.journal_entry SET revision = 2, accounting_date = '2099-01-01'",
                 "UPDATE ledger.journal_line SET amount_minor = 1",
                 "UPDATE ledger.journal_line SET account_code = '2100' WHERE account_code = '1100'",
                 "DELETE FROM ledger.journal_line",

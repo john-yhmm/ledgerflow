@@ -144,7 +144,7 @@ class LedgerOracleIT extends DatabaseTest {
                         INSERT INTO ledger.journal_entry (id, posting_type, source_id, currency, total_minor, effective_at,
                                                           accounting_date, correlation_id, revision)
                         VALUES (gen_random_uuid(), 'PAYMENT_CAPTURE', '%s', 'THB', 100000, '2026-12-01T10:00+07',
-                                '2026-12-17', gen_random_uuid(), %d)
+                                (now() AT TIME ZONE 'Asia/Bangkok')::date, gen_random_uuid(), %d)
                         RETURNING id, source_id)
                     INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
                     SELECT id, 1, '1100', 'D', 100000, source_id FROM entry

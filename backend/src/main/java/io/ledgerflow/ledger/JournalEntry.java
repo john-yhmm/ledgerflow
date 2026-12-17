@@ -7,7 +7,6 @@ import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 /**
  * An entry that is about to be posted. It does not check its own balance: the database does, for every writer, and a
@@ -58,14 +57,12 @@ record JournalEntry(
      * What has to be posted so that {@code correct} counts and this entry no longer does: the exact reversal, then the
      * correct entry.
      *
-     * <p>Both count on the day of the correction, so that the books of a past day never change afterwards. The limits
-     * matter only around midnight, when the provider's clock is ahead of ours: an entry must not count before its event,
-     * and a reversal must not count before the entry that it reverses.
+     * <p>Both count on the day of the correction, so that the books of a past day never change afterwards. Each has a
+     * limit of its own: a reversal must not count before the entry that it reverses, and a posting must not count
+     * before its event.
      */
     List<JournalEntry> correctedBy(JournalEntry correct, Instant now) {
-        var day = Stream.of(dayInTheBooks(now), accountingDate, correct.accountingDate)
-                .max(Comparator.naturalOrder())
-                .orElseThrow();
+        var today = dayInTheBooks(now);
         var reversal = new JournalEntry(
                 UUID.randomUUID(),
                 postingType,
@@ -73,7 +70,7 @@ record JournalEntry(
                 revision + 1,
                 total,
                 now,
-                day,
+                later(today, accountingDate),
                 correct.correlationId,
                 lines.stream().map(JournalLine::mirrored).toList());
         var posting = new JournalEntry(
@@ -83,19 +80,37 @@ record JournalEntry(
                 revision + 2,
                 correct.total,
                 correct.effectiveAt,
-                day,
+                later(today, correct.accountingDate),
                 correct.correlationId,
                 correct.lines);
         return List.of(reversal, posting);
     }
 
-    /** The accounting day is left out: a corrected entry rightly has a later one. */
+    /**
+     * The accounting day is left out. After a correction it is rightly a later one, and a wrong day alone cannot be
+     * repaired, because a correction counts on the day it is made.
+     */
     boolean recordsTheSameAs(JournalEntry other) {
-        return total.equals(other.total) && effectiveAt.equals(other.effectiveAt) && lines.equals(other.lines);
+        return total.equals(other.total)
+                && effectiveAt.equals(other.effectiveAt)
+                && inOneOrder(lines).equals(inOneOrder(other.lines));
     }
 
     boolean isReversal() {
         return revision % 2 == 0;
+    }
+
+    private static List<JournalLine> inOneOrder(List<JournalLine> lines) {
+        return lines.stream()
+                .sorted(Comparator.comparing(JournalLine::accountCode)
+                        .thenComparing(JournalLine::side)
+                        .thenComparing(JournalLine::amountMinor)
+                        .thenComparing(JournalLine::paymentId))
+                .toList();
+    }
+
+    private static LocalDate later(LocalDate one, LocalDate other) {
+        return one.isAfter(other) ? one : other;
     }
 
     private static LocalDate dayInTheBooks(Instant time) {

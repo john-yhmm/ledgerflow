@@ -48,20 +48,26 @@ class EntryCorrectionTest {
         assertThat(posted.effectiveAt()).isEqualTo(CAPTURED_AT);
     }
 
-    /** Both count on the same day. Otherwise the trial balance of the days between them would be wrong. */
     @ParameterizedTest
     @CsvSource({
-        "2026-12-01, 2026-12-17T16:59:59Z, 2026-12-17", // 23:59:59 in Bangkok
-        "2026-12-01, 2026-12-17T17:00:00Z, 2026-12-18", // midnight in Bangkok, still the 17th in UTC
-        "2026-12-18, 2026-12-17T16:59:59Z, 2026-12-18" // the provider's clock was ahead of ours around midnight
+        "2026-12-17T16:59:59Z, 2026-12-17", // 23:59:59 in Bangkok
+        "2026-12-17T17:00:00Z, 2026-12-18" // midnight in Bangkok, still the 17th in UTC
     })
-    void both_entries_count_on_the_day_of_the_correction(LocalDate original, Instant now, LocalDate expected) {
-        assertThat(wrongEntry(original).correctedBy(correctEntry(), now))
+    void both_entries_count_on_the_day_of_the_correction(Instant now, LocalDate expected) {
+        assertThat(wrongEntry(LocalDate.parse("2026-12-01")).correctedBy(correctEntry(), now))
                 .extracting(JournalEntry::accountingDate)
                 .containsExactly(expected, expected);
     }
 
-    /** The wrong entry may have carried a time that was too early, so its day is no safe lower limit. */
+    /** The wrong entry disappears on the day it would have counted. The right one must not wait for that. */
+    @Test
+    void a_wrong_day_in_the_future_is_not_passed_on_to_the_new_entry() {
+        assertThat(wrongEntry(LocalDate.parse("2027-12-01")).correctedBy(correctEntry(), NOW))
+                .extracting(JournalEntry::accountingDate)
+                .containsExactly(LocalDate.parse("2027-12-01"), LocalDate.parse("2026-12-17"));
+    }
+
+    /** Possible around midnight, when the provider's clock is ahead of ours. */
     @Test
     void the_new_entry_never_counts_before_the_day_of_the_capture() {
         var capturedTomorrow =
@@ -70,7 +76,7 @@ class EntryCorrectionTest {
         assertThat(wrongEntry(LocalDate.parse("2026-12-01"))
                         .correctedBy(JournalEntry.of(capturedTomorrow), Instant.parse("2026-12-17T16:59:00Z")))
                 .extracting(JournalEntry::accountingDate)
-                .containsExactly(LocalDate.parse("2026-12-18"), LocalDate.parse("2026-12-18"));
+                .containsExactly(LocalDate.parse("2026-12-17"), LocalDate.parse("2026-12-18"));
     }
 
     /** Lines carry no currency, so equal lines are not enough. */
@@ -81,6 +87,31 @@ class EntryCorrectionTest {
 
         assertThat(correctEntry().recordsTheSameAs(correctEntry())).isTrue();
         assertThat(JournalEntry.of(dollars).recordsTheSameAs(correctEntry())).isFalse();
+    }
+
+    /** A release that writes the lines in another order must not make every older entry look wrong. */
+    @Test
+    void the_order_of_the_lines_is_no_difference_but_a_repeated_line_is() {
+        var entry = correctEntry();
+        var debit = entry.lines().getFirst();
+        var credit = entry.lines().getLast();
+
+        assertThat(withLines(entry, credit, debit).recordsTheSameAs(entry)).isTrue();
+        assertThat(withLines(entry, debit, debit, credit).recordsTheSameAs(withLines(entry, debit, credit, credit)))
+                .isFalse();
+    }
+
+    private static JournalEntry withLines(JournalEntry entry, JournalLine... lines) {
+        return new JournalEntry(
+                entry.id(),
+                entry.postingType(),
+                entry.sourceId(),
+                entry.revision(),
+                entry.total(),
+                entry.effectiveAt(),
+                entry.accountingDate(),
+                entry.correlationId(),
+                List.of(lines));
     }
 
     private static JournalEntry correctEntry() {

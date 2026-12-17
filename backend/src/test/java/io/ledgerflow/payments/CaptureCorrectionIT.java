@@ -4,6 +4,7 @@ import static io.ledgerflow.testing.Rejection.NOT_NULL_VIOLATION;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.ledgerflow.payments.EventReader.Understood;
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
@@ -22,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient.ResponseSpec;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The entries here are damaged by a superuser with the triggers switched off. That stands for a release that posted to
@@ -35,6 +37,15 @@ class CaptureCorrectionIT extends DatabaseTest {
 
     @Autowired
     InboxWorker worker;
+
+    @Autowired
+    Inbox inbox;
+
+    @Autowired
+    EventProcessor processor;
+
+    @Autowired
+    TransactionTemplate transaction;
 
     @Autowired
     CaptureCorrection correction;
@@ -69,7 +80,7 @@ class CaptureCorrectionIT extends DatabaseTest {
                 "UPDATE ledger.journal_line SET payment_id = '00000000-0000-0000-0000-000000000009'",
                 "UPDATE ledger.journal_entry SET effective_at = effective_at - interval '1 second'"
             })
-    void every_difference_between_entry_and_payment_is_corrected(String mistake) {
+    void a_wrong_account_amount_payment_or_time_is_corrected(String mistake) {
         var payment = capturedPayment();
         damage(mistake);
 
@@ -86,6 +97,52 @@ class CaptureCorrectionIT extends DatabaseTest {
         expectProblem(correct(payment, REASON), HttpStatus.CONFLICT, "ENTRY_ALREADY_CORRECT");
 
         assertThat(corrections()).isEmpty();
+        expectCaptures(100_000);
+    }
+
+    /** Known limitation: a correction counts today, so it could not put the entry on the right day either. */
+    @Test
+    void a_wrong_accounting_day_alone_is_not_corrected() throws SQLException {
+        var payment = capturedPayment();
+        damage("UPDATE ledger.journal_entry SET accounting_date = accounting_date + 1");
+
+        expectProblem(correct(payment, REASON), HttpStatus.CONFLICT, "ENTRY_ALREADY_CORRECT");
+
+        assertThat(entries()).isEqualTo(1);
+        // The entry still has the wrong day, so the final check would rightly complain.
+        TestDatabase.emptyTables();
+    }
+
+    @Test
+    void a_corrected_entry_can_be_corrected_again() {
+        var payment = capturedPayment();
+        damage(SWAP_SIDES);
+        correct(payment, REASON).expectStatus().isNoContent();
+        damage(SWAP_SIDES + " WHERE entry_id = (SELECT id FROM ledger.journal_entry WHERE revision = 3)");
+
+        correct(payment, REASON).expectStatus().isNoContent();
+
+        assertThat(entries()).isEqualTo(5);
+        expectCaptures(100_000);
+        expectCorrections(2);
+    }
+
+    /** The capture is processed but not committed. Without waiting, the correction would see an uncaptured payment. */
+    @Test
+    void a_correction_waits_for_a_capture_that_is_being_processed() throws Exception {
+        var payment = registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        var claim = inbox.claimNext().orElseThrow();
+        var event = (Understood) EventReader.read(claim.body(), claim.receivedAt());
+
+        var answer = transaction.execute(status -> {
+            processor.process(claim, event);
+            var waiting = answerTo(payment);
+            LockWaits.awaitOneBlockedSession();
+            return waiting;
+        });
+
+        assertThat(answer.join()).isEqualTo(409);
         expectCaptures(100_000);
     }
 
@@ -111,7 +168,8 @@ class CaptureCorrectionIT extends DatabaseTest {
         Stream<CompletableFuture<Integer>> answers;
         try (var blocker = TestDatabase.connect(Role.SUPERUSER)) {
             blocker.setAutoCommit(false);
-            blocker.createStatement().execute("SELECT FROM payments.payment FOR UPDATE");
+            // A shared lock: only a request that wants the payment for itself has to wait for it.
+            blocker.createStatement().execute("SELECT FROM payments.payment FOR SHARE");
             answers = Stream.of(answerTo(payment), answerTo(payment));
             LockWaits.awaitBlockedSessions(2);
             blocker.rollback();

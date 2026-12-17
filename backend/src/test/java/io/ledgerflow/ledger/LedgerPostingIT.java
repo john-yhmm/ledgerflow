@@ -12,8 +12,11 @@ import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -186,7 +189,7 @@ class LedgerPostingIT extends DatabaseTest {
                 2,
                 again.total(),
                 again.effectiveAt(),
-                again.accountingDate(),
+                LocalDate.parse("2099-01-01"),
                 again.correlationId(),
                 again.lines());
         var returned = new AtomicBoolean();
@@ -199,6 +202,28 @@ class LedgerPostingIT extends DatabaseTest {
         assertThat(rejection).isEqualTo(new Rejection(CHECK_VIOLATION, "journal_entry_reversal_is_mirror"));
         assertThat(returned).isFalse();
         expectCapturesWithoutPayments(100_000);
+    }
+
+    /** The clock is far in the future, because PostgreSQL refuses a correction that counts on a past day. */
+    @Test
+    void a_correction_counts_on_the_day_it_is_made_and_keeps_the_time_of_the_capture() {
+        var newYearInBangkok = Instant.parse("2098-12-31T17:00:00Z");
+        var ledgerOfTheFuture = new Ledger(journal, Clock.fixed(newYearInBangkok, ZoneOffset.UTC));
+        var posted = capture(1_000);
+        transaction.executeWithoutResult(status -> ledger.postPaymentCapture(posted));
+
+        transaction.executeWithoutResult(status -> ledgerOfTheFuture.correctPaymentCapture(
+                new PaymentCapture(posted.paymentId(), Money.thb(100_000), CAPTURED_AT, UUID.randomUUID())));
+
+        assertThat(database.sql("""
+                                SELECT revision || ' ' || accounting_date || ' ' || (effective_at AT TIME ZONE 'UTC')
+                                FROM ledger.journal_entry ORDER BY revision""").query(String.class).list())
+                .containsExactly(
+                        "1 2026-02-01 2026-01-31 20:00:00",
+                        "2 2099-01-01 2098-12-31 17:00:00",
+                        "3 2099-01-01 2026-01-31 20:00:00");
+        expectCapturesWithoutPayments(100_000);
+        expectCorrections(1);
     }
 
     /** Callers hold a lock on the payment. If one forgets to, the unique key still allows only one correction. */

@@ -32,7 +32,7 @@ final class PaymentProblem extends ErrorResponseException {
         return new PaymentProblem(
                 HttpStatus.CONFLICT,
                 "ENTRY_ALREADY_CORRECT",
-                "The entry says what the posting rules say. Nothing was posted.",
+                "Accounts, amount and time of the entry are already correct. This request posted nothing.",
                 null);
     }
 

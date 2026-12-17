@@ -2,6 +2,8 @@ package io.ledgerflow.ledger;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 
 /** Writes journal rows with plain SQL, so that tests can store what the application would never write. */
@@ -25,20 +27,31 @@ final class JournalRows {
         return entry(total, payment, revision, "THB");
     }
 
+    /** The first posting counts on the day of the event, corrections on the day they are made. */
     UUID entry(long total, UUID payment, int revision, String currency) throws SQLException {
+        return entry(
+                total,
+                payment,
+                revision,
+                currency,
+                revision == 1 ? LocalDate.parse("2026-12-01") : LocalDate.now(ZoneId.of("Asia/Bangkok")));
+    }
+
+    UUID entry(long total, UUID payment, int revision, String currency, LocalDate day) throws SQLException {
         var id = UUID.randomUUID();
         try (var insert = connection.prepareStatement("""
                 INSERT INTO ledger.journal_entry
                     (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id,
                      revision)
-                VALUES (?, 'PAYMENT_CAPTURE', ?, ?, ?, '2026-12-01T10:00:00+07:00', '2026-12-01', ?, ?)
+                VALUES (?, 'PAYMENT_CAPTURE', ?, ?, ?, '2026-12-01T10:00:00+07:00', ?, ?, ?)
                 """)) {
             insert.setObject(1, id);
             insert.setObject(2, payment);
             insert.setString(3, currency);
             insert.setLong(4, total);
-            insert.setObject(5, UUID.randomUUID());
-            insert.setInt(6, revision);
+            insert.setObject(5, day);
+            insert.setObject(6, UUID.randomUUID());
+            insert.setInt(7, revision);
             insert.executeUpdate();
         }
         return id;
@@ -95,11 +108,32 @@ final class JournalRows {
         return entry;
     }
 
+    UUID captureOn(LocalDate day, UUID payment, int revision) throws SQLException {
+        var entry = entry(100_000, payment, revision, "THB", day);
+        line(entry, 1, "1100", "D", 100_000);
+        line(entry, 2, "2100", "C", 100_000);
+        return entry;
+    }
+
+    /** The exact opposite of {@link #captureOn}. */
+    UUID reversalOn(LocalDate day, UUID payment, int revision) throws SQLException {
+        var entry = entry(100_000, payment, revision, "THB", day);
+        line(entry, 1, "1100", "C", 100_000);
+        line(entry, 2, "2100", "D", 100_000);
+        return entry;
+    }
+
     /** The exact opposite of {@link #capture}. */
     UUID reversal(long amount, UUID payment, int revision) throws SQLException {
         var entry = entry(amount, payment, revision);
         line(entry, 1, "1100", "C", amount);
         line(entry, 2, "2100", "D", amount);
         return entry;
+    }
+
+    void checkReversalsNow() throws SQLException {
+        try (var command = connection.createStatement()) {
+            command.execute("SET CONSTRAINTS ledger.journal_entry_reversal_is_mirror IMMEDIATE");
+        }
     }
 }
