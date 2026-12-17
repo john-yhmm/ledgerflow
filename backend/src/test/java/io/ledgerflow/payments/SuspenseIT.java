@@ -6,6 +6,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 
+import io.ledgerflow.payments.EventReader.Understood;
+import io.ledgerflow.payments.Inbox.Claim;
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
@@ -13,6 +15,7 @@ import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient.ResponseSpec;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Money that the provider reports and that we cannot match is in the books, once, until it is matched. */
 class SuspenseIT extends DatabaseTest {
@@ -36,6 +40,15 @@ class SuspenseIT extends DatabaseTest {
 
     @Autowired
     Suspense suspense;
+
+    @Autowired
+    EventProcessor processor;
+
+    @Autowired
+    Payments payments;
+
+    @Autowired
+    TransactionTemplate transaction;
 
     @Autowired
     JdbcClient database;
@@ -216,9 +229,7 @@ class SuspenseIT extends DatabaseTest {
         registerPayment("pay_1", 100_000);
 
         requeue("msg_1");
-        assertThat(database.sql("SELECT count(*) FROM payments.unmatched_capture WHERE released_at IS NULL")
-                        .query(Long.class)
-                        .single())
+        assertThat(openCaptures())
                 .as("stays in the books while it is tried again")
                 .isEqualTo(1);
         worker.processNext();
@@ -307,6 +318,144 @@ class SuspenseIT extends DatabaseTest {
         expectReleases(1);
     }
 
+    /**
+     * The first worker books the money, because the payment is not registered. It is registered before that is
+     * committed, and the second worker captures it from another webhook. Neither sees what the other is doing, and there
+     * was no payment that the first one could have locked.
+     */
+    @Test
+    void money_booked_while_its_payment_is_being_registered_is_not_counted_twice() throws Exception {
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000));
+        var claim = inbox.claimNext().orElseThrow();
+
+        var second = transaction.execute(status -> {
+            suspense.quarantine(claim, factsOf(claim), Reason.ATTEMPTS_EXHAUSTED, "PAYMENT_NOT_REGISTERED");
+            registerPayment("pay_1", 100_000);
+            var capturing = CompletableFuture.supplyAsync(worker::processNext);
+            LockWaits.awaitOneBlockedSession();
+            return capturing;
+        });
+
+        assertThat(second.join()).isTrue();
+        assertThat(status("msg_2")).isEqualTo("PROCESSED");
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /** The other way round: the capture is not committed yet when another webhook for it is given up. */
+    @Test
+    void money_is_not_booked_to_suspense_while_it_is_being_captured() throws Exception {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000));
+        var capturing = inbox.claimNext().orElseThrow();
+        var givenUp = inbox.claimNext().orElseThrow();
+
+        var second = transaction.execute(status -> {
+            processor.process(capturing, (Understood) EventReader.read(capturing.body(), capturing.receivedAt()));
+            var givingUp = CompletableFuture.runAsync(
+                    () -> suspense.quarantine(givenUp, factsOf(givenUp), Reason.ATTEMPTS_EXHAUSTED, null));
+            LockWaits.awaitOneBlockedSession();
+            return givingUp;
+        });
+
+        second.join();
+        assertThat(database.sql("SELECT count(*) FROM payments.provider_event WHERE status = 'QUARANTINED'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(1);
+        expectCaptures(100_000);
+    }
+
+    /** In another order, each would wait for what the other one holds, and PostgreSQL would have to abort one of them. */
+    @Test
+    void a_worker_that_waits_for_the_reports_does_not_hold_the_payment_yet() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+
+        var second = transaction.execute(status -> {
+            suspense.lock("simpay", new EventFacts(null, "pay_1", null, null, null));
+            var capturing = CompletableFuture.supplyAsync(worker::processNext);
+            LockWaits.awaitOneBlockedSession();
+            assertThat(payments.findByProviderAndProviderPaymentId("simpay", "pay_1"))
+                    .isPresent();
+            return capturing;
+        });
+
+        assertThat(second.join()).isTrue();
+        assertThat(database.sql("SELECT status || ' ' || attempts FROM payments.provider_event")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PROCESSED 1");
+        expectCaptures(100_000);
+    }
+
+    /** The lock is for one payment, not for all of them. */
+    @Test
+    void booking_one_payment_does_not_hold_up_another() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_2", 50_000));
+        registerPayment("pay_2", 50_000);
+        var claim = inbox.claimNext().orElseThrow();
+
+        transaction.executeWithoutResult(status -> {
+            suspense.quarantine(claim, factsOf(claim), Reason.ATTEMPTS_EXHAUSTED, "PAYMENT_NOT_REGISTERED");
+            assertThat(CompletableFuture.supplyAsync(worker::processNext))
+                    .succeedsWithin(Duration.ofSeconds(2))
+                    .isEqualTo(true);
+        });
+
+        expectCaptures(50_000);
+        expectSuspense(100_000);
+    }
+
+    @Test
+    void if_the_commit_of_a_release_fails_the_money_stays_in_suspense_and_a_retry_works() throws SQLException {
+        deliver("msg_1", captured("pay_1", 100_000));
+        useUpAllAttempts();
+        registerPayment("pay_1", 100_000);
+        requeue("msg_1");
+        failAtCommit("UPDATE ON payments.unmatched_capture");
+        try {
+            worker.processNext();
+
+            assertThat(status("msg_1")).isEqualTo("RECEIVED");
+            assertThat(entries()).isEqualTo(1);
+            assertThat(openCaptures()).isEqualTo(1);
+        } finally {
+            asOwner("DROP FUNCTION payments.fail_at_commit() CASCADE");
+        }
+
+        makeEventsDue();
+        worker.processNext();
+
+        assertThat(status("msg_1")).isEqualTo("PROCESSED");
+        expectCaptures(100_000);
+        expectReleases(1);
+    }
+
+    /** The correction compares the entry with the posting rules, so a capture from suspense must look like any other. */
+    @Test
+    void a_capture_that_came_from_suspense_is_corrected_like_any_other() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        useUpAllAttempts();
+        var payment = registerPayment("pay_1", 100_000);
+        requeue("msg_1");
+        worker.processNext();
+
+        correct(payment).expectStatus().isEqualTo(409);
+        asSuperuser("""
+                SET session_replication_role = replica;
+                UPDATE ledger.journal_line SET side = CASE side WHEN 'D' THEN 'C' ELSE 'D' END
+                WHERE entry_id = (SELECT id FROM ledger.journal_entry WHERE posting_type = 'PAYMENT_CAPTURE')""");
+        correct(payment).expectStatus().isNoContent();
+
+        expectCaptures(100_000);
+        expectReleases(1);
+        expectCorrections(1);
+    }
+
     @Test
     void another_amount_without_a_time_is_booked_although_the_payment_is_captured() {
         registerPayment("pay_1", 100_000);
@@ -325,7 +474,7 @@ class SuspenseIT extends DatabaseTest {
         var old = inbox.claimNext().orElseThrow();
         makeEventsDue();
         var current = inbox.claimNext().orElseThrow();
-        var facts = EventReader.read(old.body(), old.receivedAt()).facts();
+        var facts = factsOf(old);
 
         suspense.quarantine(old, facts, Reason.ATTEMPTS_EXHAUSTED, null);
         assertThat(entries()).isZero();
@@ -390,7 +539,7 @@ class SuspenseIT extends DatabaseTest {
     void if_the_commit_fails_nothing_is_saved_and_the_event_is_tried_again() throws SQLException {
         registerPayment("pay_1", 100_000);
         deliver("msg_1", captured("pay_1", 90_000));
-        failEveryInsertAtCommit();
+        failAtCommit("INSERT ON payments.unmatched_capture");
         try {
             worker.processNext();
 
@@ -412,7 +561,7 @@ class SuspenseIT extends DatabaseTest {
     void if_booking_fails_every_time_the_event_is_quarantined_without_an_entry() throws SQLException {
         registerPayment("pay_1", 100_000);
         deliver("msg_1", captured("pay_1", 90_000));
-        failEveryInsertAtCommit();
+        failAtCommit("INSERT ON payments.unmatched_capture");
         try {
             for (var attempt = 1; attempt <= 10; attempt++) {
                 worker.processNext();
@@ -481,6 +630,25 @@ class SuspenseIT extends DatabaseTest {
                 .single();
     }
 
+    private long openCaptures() {
+        return database.sql("SELECT count(*) FROM payments.unmatched_capture WHERE released_at IS NULL")
+                .query(Long.class)
+                .single();
+    }
+
+    private static EventFacts factsOf(Claim claim) {
+        return EventReader.read(claim.body(), claim.receivedAt()).facts();
+    }
+
+    private ResponseSpec correct(UUID payment) {
+        return http.post()
+                .uri("/api/v1/payments/{id}/capture-entry/correct", payment)
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .contentType(APPLICATION_JSON)
+                .body("{\"reason\": \"accounts were swapped\"}")
+                .exchange();
+    }
+
     private void requeue(String webhookId) {
         var id = database.sql("SELECT id FROM payments.provider_event WHERE webhook_id = ?")
                 .param(webhookId)
@@ -503,13 +671,13 @@ class SuspenseIT extends DatabaseTest {
                 .exchange();
     }
 
-    private static void failEveryInsertAtCommit() throws SQLException {
+    private static void failAtCommit(String change) throws SQLException {
         asOwner("""
                 CREATE FUNCTION payments.fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS
                     $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$""");
         asOwner("""
-                CREATE CONSTRAINT TRIGGER fail_at_commit AFTER INSERT ON payments.unmatched_capture
-                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION payments.fail_at_commit()""");
+                CREATE CONSTRAINT TRIGGER fail_at_commit AFTER %s
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION payments.fail_at_commit()""".formatted(change));
     }
 
     private static void asOwner(String statement) throws SQLException {

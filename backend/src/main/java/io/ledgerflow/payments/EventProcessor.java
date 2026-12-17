@@ -39,10 +39,11 @@ class EventProcessor {
 
     @Transactional
     Result process(Claim claim, Understood event) {
-        // Locks are always taken in this order: the event, then the payment.
+        // Locks are always taken in this order: the event, the reports about the payment, then the payment.
         if (!inbox.lock(claim)) {
             return Result.NOT_AVAILABLE;
         }
+        suspense.lock(claim.provider(), event.facts());
         // The payment is locked before its status is read. Two events for one payment therefore run one after the
         // other, and the second one sees what the first one did.
         var found = payments.findByProviderAndProviderPaymentId(

@@ -45,10 +45,31 @@ class Suspense {
     @Transactional
     void quarantine(Claim claim, EventFacts facts, Reason reason, String error) {
         if (inbox.quarantine(claim, facts, reason, error) && reportsMoneyWeCanBook(facts)) {
+            lock(claim.provider(), facts);
             var timeIsUsable = EventReader.problemWithTime(facts.occurredAt(), claim.receivedAt()) == null;
             if (!isCaptured(claim.provider(), facts, timeIsUsable)) {
                 book(claim, facts, timeIsUsable);
             }
+        }
+    }
+
+    /**
+     * Lets only one transaction at a time decide where the money of a payment belongs: to the payment or to suspense.
+     * Held until the end of the transaction.
+     *
+     * <p>The lock on the payment row is not enough. While a payment is not registered there is no row, so one worker could
+     * book its money to suspense while another captures it, and neither would see the other. PostgreSQL's advisory locks
+     * need no row. Two different payments may share a lock by chance; then one of them waits for nothing.
+     *
+     * <p>Locks are always taken in this order: the event, this one, the payment.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void lock(String provider, EventFacts facts) {
+        if (facts.paymentId() != null) {
+            database.sql("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(? || ':' || ?, 0))")
+                    .params(provider, facts.paymentId())
+                    .query(Integer.class)
+                    .single();
         }
     }
 
@@ -97,7 +118,7 @@ class Suspense {
 
     /**
      * Posts the capture of a payment that has just become CAPTURED. If the same money is in suspense, it leaves suspense
-     * in the same step. The caller holds the lock on the payment.
+     * in the same step. The caller holds both locks, on the reports and on the payment.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     void postCapture(Payment payment, UUID correlationId) {
