@@ -38,7 +38,10 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                                 + "webhook_id",
                         "payments.provider_event UPDATE attempt_limit,attempts,event_type,finished_at,last_error,"
                                 + "next_attempt_at,occurred_at,provider_payment_id,reason_code,reported_amount_minor,"
-                                + "reported_currency,status");
+                                + "reported_currency,status",
+                        "payments.unmatched_capture INSERT amount_minor,currency,id,occurred_at,provider,"
+                                + "provider_payment_id,time_is_usable,unreadable_in_event",
+                        "payments.unmatched_capture UPDATE released_at");
     }
 
     @Test
@@ -56,6 +59,7 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                         "ledger.ledger_account SELECT",
                         "messaging.outbox_event SELECT",
                         "payments.payment SELECT",
-                        "payments.provider_event SELECT");
+                        "payments.provider_event SELECT",
+                        "payments.unmatched_capture SELECT");
     }
 }

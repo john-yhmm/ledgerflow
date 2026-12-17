@@ -84,9 +84,19 @@ final class JournalRows {
     }
 
     void lineForAnotherPayment(UUID entry, int number, String account, String side, long amount) throws SQLException {
+        line(entry, number, account, side, amount, UUID.randomUUID());
+    }
+
+    void lineWithoutPayment(UUID entry, int number, String account, String side, long amount) throws SQLException {
+        line(entry, number, account, side, amount, null);
+    }
+
+    private void line(UUID entry, int number, String account, String side, long amount, UUID payment)
+            throws SQLException {
         try (var insert = connection.prepareStatement("""
                 INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
-                VALUES (?, ?, ?, ?, ?, gen_random_uuid())""")) {
+                VALUES (?, ?, ?, ?, ?, ?)""")) {
+            insert.setObject(6, payment);
             insert.setObject(1, entry);
             insert.setInt(2, number);
             insert.setString(3, account);

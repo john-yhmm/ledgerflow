@@ -1,6 +1,7 @@
 package io.ledgerflow.ledger;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,31 @@ public class Ledger {
     }
 
     /**
+     * Posts money that the provider reported and that cannot be matched, as part of the caller's transaction. Each
+     * capture may be posted once, however many webhooks report it.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void postUnmatchedCapture(UnmatchedCapture capture) {
+        journal.append(JournalEntry.of(capture));
+    }
+
+    /**
+     * Posts a capture whose money is in suspense: the suspense entries are reversed, and the capture is posted like any
+     * other. All of it counts on the day this happens. If the capture counted on its own day, the provider would owe us
+     * the money twice for the days in between.
+     *
+     * @param unmatched the ids of the unmatched captures that turned out to be this one
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void postCaptureFromSuspense(PaymentCapture capture, List<UUID> unmatched) {
+        var now = clock.instant();
+        for (var id : unmatched) {
+            journal.append(current(JournalEntry.UNMATCHED_CAPTURE, id).reversedAt(now, capture.correlationId()));
+        }
+        journal.append(JournalEntry.of(capture).postedAt(now, 1));
+    }
+
+    /**
      * Compares what is posted for a capture with what the posting rules say today. If they differ, the posted entry is
      * reversed and the correct one posted, as part of the caller's transaction.
      *
@@ -43,15 +69,19 @@ public class Ledger {
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<UUID> correctPaymentCapture(PaymentCapture capture) {
         var correct = JournalEntry.of(capture);
-        var history = journal.history(correct.postingType(), correct.sourceId());
-        if (history.isEmpty() || history.getLast().entry().isReversal()) {
-            throw new IllegalStateException("Payment " + capture.paymentId() + " has no current entry to correct");
-        }
-        var posted = history.getLast().entry();
+        var posted = current(correct.postingType(), correct.sourceId());
         if (posted.recordsTheSameAs(correct)) {
             return Optional.empty();
         }
         posted.correctedBy(correct, clock.instant()).forEach(journal::append);
         return Optional.of(posted.id());
+    }
+
+    private JournalEntry current(String postingType, UUID sourceId) {
+        var history = journal.history(postingType, sourceId);
+        if (history.isEmpty() || history.getLast().entry().isReversal()) {
+            throw new IllegalStateException(postingType + " " + sourceId + " has no current entry");
+        }
+        return history.getLast().entry();
     }
 }

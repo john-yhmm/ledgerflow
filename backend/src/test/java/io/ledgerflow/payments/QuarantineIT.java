@@ -45,15 +45,16 @@ class QuarantineIT extends DatabaseTest {
     @CsvSource(
             delimiter = '|',
             value = {
-                "100000     | 100001      | AMOUNT_MISMATCH",
-                "THB        | USD         | AMOUNT_MISMATCH",
-                "100000     | 100000.99   | AMOUNT_INVALID",
-                "{\"type\"  | {{\"type\"  | UNREADABLE",
-                "pay_1      | \\u0000     | PAYMENT_ID_INVALID",
-                "2026       | 2926        | TIME_IN_FUTURE",
-                "2026       | 1970        | TIME_BEFORE_BOOKS"
+                "100000     | 100001      | AMOUNT_MISMATCH    | 100001",
+                "THB        | USD         | AMOUNT_MISMATCH    |",
+                "100000     | 100000.99   | AMOUNT_INVALID     |",
+                "{\"type\"  | {{\"type\"  | UNREADABLE         |",
+                "pay_1      | \\u0000     | PAYMENT_ID_INVALID | 100000",
+                "2026       | 2926        | TIME_IN_FUTURE     | 100000",
+                "2026       | 1970        | TIME_BEFORE_BOOKS  | 100000"
             })
-    void an_event_that_retrying_cannot_repair_is_quarantined_at_once(String good, String bad, String reason) {
+    void an_event_that_retrying_cannot_repair_is_quarantined_at_once(
+            String good, String bad, String reason, Long suspense) {
         registerPayment("pay_1", 100_000);
         deliver("msg_1", captured("pay_1", 100_000).replace(good, bad));
 
@@ -68,7 +69,9 @@ class QuarantineIT extends DatabaseTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("PENDING");
-        // The check after each test expects an empty ledger.
+        if (suspense != null) {
+            expectSuspense(suspense);
+        }
     }
 
     @Test
@@ -93,6 +96,7 @@ class QuarantineIT extends DatabaseTest {
                                 SELECT status || ' ' || reason_code || ' ' || last_error || ' ' || attempts
                                 FROM payments.provider_event""").query(String.class).single())
                 .isEqualTo("QUARANTINED ATTEMPTS_EXHAUSTED PAYMENT_NOT_REGISTERED 10");
+        expectSuspense(100_000);
     }
 
     @Test
@@ -111,8 +115,8 @@ class QuarantineIT extends DatabaseTest {
 
         list().expectStatus().isOk().expectBody().json("""
                         {"count": 6,
-                         "capturesNotInLedger": [{"currency": "THB", "amountMinor": 107001},
-                                                 {"currency": "USD", "amountMinor": 5000}],
+                         "capturesInSuspense": [{"currency": "THB", "amountMinor": 107001}],
+                         "capturesNotInLedger": [{"currency": "USD", "amountMinor": 5000}],
                          "unclear": 2,
                          "events": [
                            {"provider": "simpay", "webhookId": "msg_1", "reasonCode": "AMOUNT_MISMATCH",
@@ -123,6 +127,7 @@ class QuarantineIT extends DatabaseTest {
                            {"webhookId": "msg_5", "reasonCode": "AMOUNT_INVALID", "reportedAmountMinor": null},
                            {"webhookId": "msg_6", "reasonCode": "UNREADABLE", "eventType": null,
                             "paymentStatus": null}]}""");
+        expectSuspense(100_001, 7_000);
     }
 
     @Test
@@ -131,7 +136,8 @@ class QuarantineIT extends DatabaseTest {
         deliver("msg_2", captured("pay.2", 50_000));
         while (worker.processNext()) {}
 
-        expectNotInLedger("100000");
+        expectInSuspense("100000");
+        expectSuspense(50_000, 50_000);
     }
 
     @Test
@@ -160,7 +166,8 @@ class QuarantineIT extends DatabaseTest {
         deliver("msg_2", captured("pay_1", 50_000).replace("T03:00", "T03:05"));
         while (worker.processNext()) {}
 
-        expectNotInLedger("100000");
+        expectInSuspense("100000");
+        expectSuspense(50_000, 50_000);
     }
 
     @Test
@@ -168,7 +175,7 @@ class QuarantineIT extends DatabaseTest {
         registerPayment("pay_1", 100_000);
         deliver("msg_1", captured("pay_1", 100_000).replace("timestamp", "time"));
         worker.processNext();
-        expectNotInLedger("100000");
+        expectInSuspense("100000");
 
         // The provider sends it again, this time complete.
         deliver("msg_2", captured("pay_1", 100_000));
@@ -180,8 +187,11 @@ class QuarantineIT extends DatabaseTest {
                 .isEqualTo(1)
                 .jsonPath("$.events[0].paymentStatus")
                 .isEqualTo("CAPTURED")
+                .jsonPath("$.capturesInSuspense")
+                .isEmpty()
                 .jsonPath("$.capturesNotInLedger")
                 .isEmpty();
+        expectReleases(1);
     }
 
     @Test
@@ -192,7 +202,8 @@ class QuarantineIT extends DatabaseTest {
         while (worker.processNext()) {}
 
         expectCaptures(100_000);
-        expectNotInLedger("100000");
+        expectInSuspense("100000");
+        expectSuspense(100_000);
     }
 
     @Test
@@ -228,7 +239,17 @@ class QuarantineIT extends DatabaseTest {
         deliver("msg_2", captured("pay.2", 100_000));
         while (worker.processNext()) {}
 
-        expectNotInLedger("9223372036854875807");
+        expectInSuspense("9223372036854875807");
+        http.get()
+                .uri("/api/v1/ledger/trial-balance")
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.totalDebitMinor")
+                .value(Number.class, sum -> assertThat(sum).hasToString("9223372036854875807"));
+        expectSuspense(Long.MAX_VALUE, 100_000);
     }
 
     @Test
@@ -269,7 +290,7 @@ class QuarantineIT extends DatabaseTest {
                 .isOk()
                 .expectBody()
                 .json(
-                        "{\"count\": 0, \"capturesNotInLedger\": [], \"unclear\": 0, \"events\": []}",
+                        "{\"count\": 0, \"capturesInSuspense\": [], \"capturesNotInLedger\": [], \"unclear\": 0, \"events\": []}",
                         JsonCompareMode.STRICT);
     }
 
@@ -285,6 +306,7 @@ class QuarantineIT extends DatabaseTest {
         worker.processNext();
 
         expectCaptures(100_000);
+        expectReleases(1);
         assertThat(database.sql(
                                 "SELECT status || ' ' || attempts || ' of ' || attempt_limit FROM payments.provider_event")
                         .query(String.class)
@@ -317,6 +339,7 @@ class QuarantineIT extends DatabaseTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("RECEIVED");
+        expectSuspense(100_000);
     }
 
     @ParameterizedTest
@@ -447,12 +470,20 @@ class QuarantineIT extends DatabaseTest {
     }
 
     private void expectNotInLedger(String amount) {
+        expectTotal("capturesNotInLedger", amount);
+    }
+
+    private void expectInSuspense(String amount) {
+        expectTotal("capturesInSuspense", amount);
+    }
+
+    private void expectTotal(String name, String amount) {
         list().expectStatus()
                 .isOk()
                 .expectBody()
-                .jsonPath("$.capturesNotInLedger.length()")
+                .jsonPath("$." + name + ".length()")
                 .isEqualTo(1)
-                .jsonPath("$.capturesNotInLedger[0].amountMinor")
+                .jsonPath("$." + name + "[0].amountMinor")
                 .value(Number.class, sum -> assertThat(sum).hasToString(amount));
     }
 

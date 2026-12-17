@@ -1,6 +1,5 @@
 package io.ledgerflow.payments;
 
-import io.ledgerflow.ledger.Ledger;
 import io.ledgerflow.messaging.CapturedPayment;
 import io.ledgerflow.messaging.Outbox;
 import io.ledgerflow.payments.EventReader.Understood;
@@ -28,13 +27,13 @@ class EventProcessor {
 
     private final Inbox inbox;
     private final Payments payments;
-    private final Ledger ledger;
+    private final Suspense suspense;
     private final Outbox outbox;
 
-    EventProcessor(Inbox inbox, Payments payments, Ledger ledger, Outbox outbox) {
+    EventProcessor(Inbox inbox, Payments payments, Suspense suspense, Outbox outbox) {
         this.inbox = inbox;
         this.payments = payments;
-        this.ledger = ledger;
+        this.suspense = suspense;
         this.outbox = outbox;
     }
 
@@ -62,15 +61,15 @@ class EventProcessor {
                 inbox.markProcessed(claim, event.facts());
             }
             case UNCHANGED -> inbox.ignore(claim, event.facts(), reasonToIgnore(event, payment));
-            case WRONG_AMOUNT -> inbox.quarantine(claim, event.facts(), Reason.AMOUNT_MISMATCH, null);
-            case SECOND_CAPTURE -> inbox.quarantine(claim, event.facts(), Reason.SECOND_CAPTURE, null);
+            case WRONG_AMOUNT -> suspense.quarantine(claim, event.facts(), Reason.AMOUNT_MISMATCH, null);
+            case SECOND_CAPTURE -> suspense.quarantine(claim, event.facts(), Reason.SECOND_CAPTURE, null);
         }
         return Result.DONE;
     }
 
     /** CAPTURED is the highest rank, so a payment gets here once. */
     private void recordCapture(Claim claim, Payment payment) {
-        ledger.postPaymentCapture(payment.asCapture(claim.correlationId()));
+        suspense.postCapture(payment, claim.correlationId());
         outbox.announce(new CapturedPayment(
                 payment.id(),
                 payment.orderReference(),

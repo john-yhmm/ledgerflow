@@ -9,13 +9,16 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Events that need a person, and the captured money among them that the ledger does not know about. */
+/** Events that need a person, and the captured money behind them: in suspense, or not in the books at all. */
 @Component
 class Quarantine {
 
     private static final int LONGEST_LIST = 100;
 
-    /** @param paymentStatus the state of the payment the event is about; null if there is no such payment */
+    /**
+     * @param paymentStatus the state of the payment the event is about; null if there is no such payment
+     * @param inSuspense whether the money it reports is booked as unmatched, for this event or another about the same
+     */
     record Event(
             UUID id,
             String provider,
@@ -28,6 +31,7 @@ class Quarantine {
             String reportedCurrency,
             Instant occurredAt,
             String paymentStatus,
+            boolean inSuspense,
             int attempts,
             Instant receivedAt) {}
 
@@ -36,13 +40,30 @@ class Quarantine {
 
     /**
      * @param count all quarantined events, also those that are not in the list
-     * @param capturesNotInLedger money the provider says it captured and that we have not posted. Events that say the
-     *     same are counted once, and captures that were posted after all are left out.
+     * @param capturesInSuspense money that is in the books as unmatched, because we do not know whose it is
+     * @param capturesNotInLedger money the provider says it captured and that is not in the books at all: other
+     *     currencies, and events that ended because of a bug. Events that say the same are counted once, and captures
+     *     that were posted after all are left out.
      * @param unclear events that may also be about money but are not in that sum: unreadable ones, types we do not
      *     support, and captures without a readable amount
      * @param events at most 100, the oldest first
      */
-    record Overview(long count, List<Total> capturesNotInLedger, long unclear, List<Event> events) {}
+    record Overview(
+            long count,
+            List<Total> capturesInSuspense,
+            List<Total> capturesNotInLedger,
+            long unclear,
+            List<Event> events) {}
+
+    /** The unmatched capture that an event e reports. The same columns as in unmatched_capture_one_per_capture. */
+    private static final String IN_SUSPENSE = """
+            EXISTS (SELECT FROM payments.unmatched_capture u
+                    WHERE u.released_at IS NULL AND e.event_type = 'payment.captured' AND u.provider = e.provider
+                      AND u.provider_payment_id IS NOT DISTINCT FROM e.provider_payment_id
+                      AND u.unreadable_in_event IS NOT DISTINCT FROM
+                          CASE WHEN e.provider_payment_id IS NULL THEN e.id END
+                      AND u.occurred_at IS NOT DISTINCT FROM e.occurred_at
+                      AND u.amount_minor = e.reported_amount_minor AND u.currency = e.reported_currency)""";
 
     private final JdbcClient database;
 
@@ -56,9 +77,12 @@ class Quarantine {
         var count = database.sql("SELECT count(*) FROM payments.provider_event WHERE status = 'QUARANTINED'")
                 .query(Long.class)
                 .single();
+        var inSuspense = totals("""
+                SELECT currency, sum(amount_minor) AS amount_minor FROM payments.unmatched_capture
+                WHERE released_at IS NULL GROUP BY currency ORDER BY currency""");
         // An unreadable payment id is NULL, and DISTINCT takes two NULLs for the same payment. Hence the event id.
         // A second capture is extra money, although its payment is in the ledger with the same amount.
-        var totals = database.sql("""
+        var notInLedger = totals("""
                         SELECT reported_currency AS currency, sum(reported_amount_minor) AS amount_minor
                         FROM (
                             SELECT DISTINCT e.provider, coalesce(e.provider_payment_id, e.id::text), e.occurred_at,
@@ -70,13 +94,10 @@ class Quarantine {
                               AND e.reported_amount_minor IS NOT NULL AND e.reported_currency IS NOT NULL
                               AND (p.status = 'CAPTURED' AND p.amount_minor = e.reported_amount_minor
                                    AND p.currency = e.reported_currency AND e.reason_code <> 'SECOND_CAPTURE')
-                                  IS NOT TRUE) AS captures
+                                  IS NOT TRUE
+                              AND NOT %s) AS captures
                         GROUP BY reported_currency
-                        ORDER BY reported_currency""")
-                .query((row, number) -> new Total(
-                        row.getString("currency"),
-                        row.getBigDecimal("amount_minor").toBigIntegerExact()))
-                .list();
+                        ORDER BY reported_currency""".formatted(IN_SUSPENSE));
         var unclear = database.sql("""
                         SELECT count(*) FROM payments.provider_event
                         WHERE status = 'QUARANTINED'
@@ -87,16 +108,24 @@ class Quarantine {
         var events = database.sql("""
                         SELECT e.id, e.provider, e.webhook_id, e.reason_code, e.last_error, e.event_type,
                                e.provider_payment_id, e.reported_amount_minor, e.reported_currency, e.occurred_at,
-                               p.status AS payment_status, e.attempts, e.received_at
+                               p.status AS payment_status, %s AS in_suspense, e.attempts, e.received_at
                         FROM payments.provider_event e
                         LEFT JOIN payments.payment p
                             ON p.provider = e.provider AND p.provider_payment_id = e.provider_payment_id
                         WHERE e.status = 'QUARANTINED'
                         ORDER BY e.received_at, e.id
-                        LIMIT ? OFFSET ?""")
+                        LIMIT ? OFFSET ?""".formatted(IN_SUSPENSE))
                 .params(LONGEST_LIST, offset)
                 .query(Event.class)
                 .list();
-        return new Overview(count, totals, unclear, events);
+        return new Overview(count, inSuspense, notInLedger, unclear, events);
+    }
+
+    private List<Total> totals(String sql) {
+        return database.sql(sql)
+                .query((row, number) -> new Total(
+                        row.getString("currency"),
+                        row.getBigDecimal("amount_minor").toBigIntegerExact()))
+                .list();
     }
 }

@@ -40,7 +40,9 @@ public abstract class DatabaseTest {
     protected RestTestClient http;
 
     private long[] expectedCaptures;
+    private long[] expectedSuspense;
     private int expectedCorrections;
+    private int expectedReleases;
     private boolean paymentsExist;
 
     /** Amounts in satang, written as literals in the test. Each must belong to a captured payment. */
@@ -52,6 +54,16 @@ public abstract class DatabaseTest {
     protected final void expectCapturesWithoutPayments(long... amounts) {
         expectedCaptures = amounts;
         paymentsExist = false;
+    }
+
+    /** Captures that nobody could match to a payment. A test that declares none expects account 2900 to be empty. */
+    protected final void expectSuspense(long... amounts) {
+        expectedSuspense = amounts;
+    }
+
+    /** How many captures left suspense because they were matched after all. */
+    protected final void expectReleases(int releases) {
+        expectedReleases = releases;
     }
 
     /** How many entries the test reversed. A test that declares nothing expects none. */
@@ -114,7 +126,9 @@ public abstract class DatabaseTest {
     @BeforeEach
     void emptyTheTables() throws SQLException {
         expectedCaptures = new long[0];
+        expectedSuspense = new long[0];
         expectedCorrections = 0;
+        expectedReleases = 0;
         paymentsExist = true;
         TestDatabase.emptyTables();
     }
@@ -122,10 +136,12 @@ public abstract class DatabaseTest {
     @AfterEach
     void checkTheLedger() throws SQLException {
         try (var superuser = TestDatabase.connect(Role.SUPERUSER)) {
-            LedgerOracle.check(superuser, expectedCaptures);
+            LedgerOracle.check(superuser, expectedCaptures, expectedSuspense);
             LedgerOracle.checkCorrections(superuser, expectedCorrections);
+            LedgerOracle.checkReleases(superuser, expectedReleases);
             if (paymentsExist) {
                 LedgerOracle.checkPayments(superuser);
+                LedgerOracle.checkSuspense(superuser);
             }
         }
     }

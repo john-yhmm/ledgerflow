@@ -153,6 +153,67 @@ class LedgerOracleIT extends DatabaseTest {
     }
 
     @Test
+    void accepts_money_in_suspense() throws SQLException {
+        storeSuspense();
+        assertThatCode(() -> LedgerOracle.check(superuser, new long[] {100_000}, new long[] {90_000}))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> LedgerOracle.checkSuspense(superuser)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void notices_money_in_suspense_that_the_test_did_not_declare() throws SQLException {
+        storeSuspense();
+        assertRejected("amounts in suspense");
+    }
+
+    @Test
+    void notices_a_suspense_entry_that_names_a_payment() throws SQLException {
+        storeSuspense();
+        run("UPDATE ledger.journal_line SET payment_id = gen_random_uuid() WHERE account_code = '2900'");
+        assertThatThrownBy(() -> LedgerOracle.check(superuser, new long[] {100_000}, new long[] {90_000}))
+                .hasMessageContaining("1100 debit, 2900 credit");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "UPDATE payments.unmatched_capture SET released_at = now()",
+                "UPDATE payments.unmatched_capture SET amount_minor = 1",
+                "DELETE FROM payments.unmatched_capture",
+                "DELETE FROM ledger.journal_entry WHERE posting_type = 'UNMATCHED_CAPTURE'"
+            })
+    void notices_when_payments_and_ledger_disagree_about_suspense(String damage) throws SQLException {
+        storeSuspense();
+        run(damage);
+        assertThatThrownBy(() -> LedgerOracle.checkSuspense(superuser)).hasMessageContaining("unmatched captures");
+    }
+
+    @Test
+    void notices_a_release_that_the_test_did_not_declare() throws SQLException {
+        correctTheCapture();
+        run("UPDATE ledger.journal_entry SET posting_type = 'UNMATCHED_CAPTURE'");
+        assertThatThrownBy(() -> LedgerOracle.checkReleases(superuser, 0)).hasMessageContaining("releases");
+    }
+
+    private void storeSuspense() throws SQLException {
+        run("""
+                INSERT INTO payments.unmatched_capture
+                    (id, provider, provider_payment_id, occurred_at, time_is_usable, amount_minor, currency)
+                VALUES ('00000000-0000-0000-0000-000000000003', 'simpay', 'pay_2', '2026-12-01T10:00+07', true, 90000,
+                        'THB')""");
+        run("""
+                WITH entry AS (
+                    INSERT INTO ledger.journal_entry (id, posting_type, source_id, currency, total_minor, effective_at,
+                                                      accounting_date, correlation_id)
+                    VALUES (gen_random_uuid(), 'UNMATCHED_CAPTURE', '00000000-0000-0000-0000-000000000003', 'THB', 90000,
+                            '2026-12-01T10:00+07', '2026-12-01', gen_random_uuid())
+                    RETURNING id)
+                INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
+                SELECT id, 1, '1100', 'D', 90000, NULL::uuid FROM entry
+                UNION ALL SELECT id, 2, '2900', 'C', 90000, NULL FROM entry""");
+    }
+
+    @Test
     void accepts_a_corrected_payment_whose_new_entry_counts_on_a_later_day() throws SQLException {
         storePaymentAndEvent();
         correctTheCapture();

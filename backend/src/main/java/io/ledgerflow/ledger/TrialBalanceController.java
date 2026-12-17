@@ -31,8 +31,8 @@ class TrialBalanceController {
                         row.getString("code"),
                         row.getString("name"),
                         AccountType.valueOf(row.getString("type")),
-                        row.getLong("debit"),
-                        row.getLong("credit")))
+                        row.getBigDecimal("debit").toBigIntegerExact(),
+                        row.getBigDecimal("credit").toBigIntegerExact()))
                 .list());
     }
 }

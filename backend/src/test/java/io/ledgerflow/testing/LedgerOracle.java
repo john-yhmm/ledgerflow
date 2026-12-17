@@ -2,6 +2,7 @@ package io.ledgerflow.testing;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -26,12 +27,15 @@ public final class LedgerOracle {
      * The entries that count: odd revisions that nothing has reversed. Entries before them were wrong, and are undone by
      * their reversals.
      */
-    private static final String CURRENT_CAPTURES = """
+    private static final String CURRENT_ENTRIES = """
             (SELECT * FROM ledger.journal_entry entry
-             WHERE entry.posting_type = 'PAYMENT_CAPTURE' AND entry.revision % 2 = 1
+             WHERE entry.posting_type = '%s' AND entry.revision %% 2 = 1
                AND NOT EXISTS (SELECT FROM ledger.journal_entry later
                                WHERE later.posting_type = entry.posting_type AND later.source_id = entry.source_id
                                  AND later.revision > entry.revision))""";
+
+    private static final String CURRENT_CAPTURES = CURRENT_ENTRIES.formatted("PAYMENT_CAPTURE");
+    private static final String CURRENT_SUSPENSE = CURRENT_ENTRIES.formatted("UNMATCHED_CAPTURE");
 
     private static final String CAPTURES_WITH_WRONG_LINES = """
             SELECT e.id::text
@@ -40,6 +44,30 @@ public final class LedgerOracle {
             HAVING array_agg(l.account_code || l.side ORDER BY l.account_code) <> ARRAY['1100D', '2100C']
                 OR bool_or(l.payment_id IS DISTINCT FROM e.source_id)
             """.formatted(CURRENT_CAPTURES);
+
+    /** Suspense names no payment: which one the money belongs to is exactly what nobody knows. */
+    private static final String SUSPENSE_WITH_WRONG_LINES = """
+            SELECT e.id::text
+            FROM %s e LEFT JOIN ledger.journal_line l ON l.entry_id = e.id
+            GROUP BY e.id
+            HAVING array_agg(l.account_code || l.side ORDER BY l.account_code) <> ARRAY['1100D', '2900C']
+                OR bool_or(l.payment_id IS NOT NULL)
+            """.formatted(CURRENT_SUSPENSE);
+
+    /** What the payments module believes to be in suspense, and what the books say. */
+    private static final String SUSPENSE_THAT_DISAGREES = """
+            SELECT coalesce(u.id, e.source_id)::text
+            FROM (SELECT * FROM payments.unmatched_capture WHERE released_at IS NULL) u
+            FULL JOIN %s e ON e.source_id = u.id
+            WHERE u.id IS NULL OR e.id IS NULL OR u.amount_minor <> e.total_minor OR u.currency <> e.currency
+            """.formatted(CURRENT_SUSPENSE);
+
+    private static final String SUSPENSE_AMOUNTS = """
+            SELECT e.total_minor::text FROM %s e ORDER BY e.total_minor
+            """.formatted(CURRENT_SUSPENSE);
+
+    private static final String RELEASES =
+            "SELECT id::text FROM ledger.journal_entry WHERE posting_type = 'UNMATCHED_CAPTURE' AND revision % 2 = 0";
 
     /** Revisions count 1, 2, 3 without a gap, so every entry after the first one answers the one before it. */
     private static final String HISTORIES_WITH_GAPS = """
@@ -58,7 +86,8 @@ public final class LedgerOracle {
             HAVING sum(CASE l.side WHEN 'D' THEN l.amount_minor ELSE -l.amount_minor END) <> 0
             """;
 
-    private static final String CORRECTIONS = "SELECT id::text FROM ledger.journal_entry WHERE revision % 2 = 0";
+    private static final String CORRECTIONS =
+            "SELECT id::text FROM ledger.journal_entry WHERE posting_type = 'PAYMENT_CAPTURE' AND revision % 2 = 0";
 
     private static final String CAPTURED_AMOUNTS = """
             SELECT e.total_minor::text FROM %s e ORDER BY e.total_minor
@@ -79,7 +108,12 @@ public final class LedgerOracle {
             WHERE p.id IS NULL OR e.id IS NULL OR o.id IS NULL
                 OR e.total_minor <> p.amount_minor OR e.currency <> p.currency
                 OR e.effective_at IS DISTINCT FROM p.captured_at
-                OR (e.revision = 1 AND e.accounting_date <> (p.captured_at AT TIME ZONE 'Asia/Bangkok')::date)
+                -- The day it happened. Money from suspense changes accounts on the day it is released.
+                OR (e.revision = 1 AND e.accounting_date <> coalesce(
+                        (SELECT max(release.accounting_date) FROM ledger.journal_entry release
+                         WHERE release.posting_type = 'UNMATCHED_CAPTURE' AND release.revision %% 2 = 0
+                           AND release.correlation_id = e.correlation_id),
+                        (p.captured_at AT TIME ZONE 'Asia/Bangkok')::date))
                 OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint IS DISTINCT FROM p.amount_minor
                 OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint IS DISTINCT FROM p.version
                 OR (o.payload::jsonb ->> 'timestamp')::timestamptz IS DISTINCT FROM p.captured_at
@@ -102,7 +136,20 @@ public final class LedgerOracle {
                 .hasSize(expected);
     }
 
+    /** How often money left suspense. Like corrections, nothing is expected unless the test says so. */
+    public static void checkReleases(Connection superuser, int expected) throws SQLException {
+        assertThat(select(superuser, RELEASES))
+                .as("releases from suspense in the journal")
+                .hasSize(expected);
+    }
+
+    /** For a ledger with nothing in suspense. */
     public static void check(Connection superuser, long... expectedCaptures) throws SQLException {
+        check(superuser, expectedCaptures, new long[0]);
+    }
+
+    public static void check(Connection superuser, long[] expectedCaptures, long[] expectedSuspense)
+            throws SQLException {
         assertThat(select(superuser, UNBALANCED_ENTRIES))
                 .as("unbalanced journal entries")
                 .isEmpty();
@@ -115,16 +162,36 @@ public final class LedgerOracle {
         assertThat(select(superuser, CAPTURES_WITH_WRONG_LINES))
                 .as("capture entries that are not 1100 debit, 2100 credit for their payment")
                 .isEmpty();
+        assertThat(select(superuser, SUSPENSE_WITH_WRONG_LINES))
+                .as("suspense entries that are not 1100 debit, 2900 credit without a payment")
+                .isEmpty();
         assertThat(select(superuser, CAPTURED_AMOUNTS))
                 .as("captured amounts in the journal")
-                .isEqualTo(Arrays.stream(expectedCaptures)
-                        .sorted()
-                        .mapToObj(Long::toString)
-                        .toList());
-        var total = Arrays.stream(expectedCaptures).sum();
+                .isEqualTo(texts(expectedCaptures));
+        assertThat(select(superuser, SUSPENSE_AMOUNTS))
+                .as("amounts in suspense")
+                .isEqualTo(texts(expectedSuspense));
+        var captured = sum(expectedCaptures);
+        var suspense = sum(expectedSuspense);
         assertThat(select(superuser, BALANCES))
                 .as("account balances, debit minus credit")
-                .containsExactly("1100=" + total, "2100=" + (total == 0 ? "0" : "-" + total));
+                .containsExactly(
+                        "1100=" + captured.add(suspense), "2100=" + captured.negate(), "2900=" + suspense.negate());
+    }
+
+    /** Only where the payments module wrote the entries. Tests of the ledger alone have no rows there. */
+    public static void checkSuspense(Connection superuser) throws SQLException {
+        assertThat(select(superuser, SUSPENSE_THAT_DISAGREES))
+                .as("unmatched captures that differ between payments and ledger")
+                .isEmpty();
+    }
+
+    private static List<String> texts(long[] amounts) {
+        return Arrays.stream(amounts).sorted().mapToObj(Long::toString).toList();
+    }
+
+    private static BigInteger sum(long[] amounts) {
+        return Arrays.stream(amounts).mapToObj(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add);
     }
 
     private static List<String> select(Connection connection, String sql) throws SQLException {

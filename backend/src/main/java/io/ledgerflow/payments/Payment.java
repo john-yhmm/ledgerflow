@@ -111,6 +111,17 @@ class Payment {
         return Outcome.CHANGED;
     }
 
+    /**
+     * Whether a report describes the capture that we know already.
+     *
+     * @param at null if the report gives no usable time. Payment and amount then have to be enough.
+     */
+    boolean isCapturedWith(Money amount, Instant at) {
+        return status == PaymentStatus.CAPTURED
+                && amount.equals(expectedAmount())
+                && (at == null || at.equals(capturedAt));
+    }
+
     /** What the ledger has to know. Posting and correcting use the same facts, or a correction would invent a difference. */
     PaymentCapture asCapture(UUID correlationId) {
         return new PaymentCapture(id, expectedAmount(), capturedAt, correlationId);

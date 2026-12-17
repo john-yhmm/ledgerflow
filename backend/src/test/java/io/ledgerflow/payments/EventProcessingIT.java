@@ -121,6 +121,7 @@ class EventProcessingIT extends DatabaseTest {
         assertThat(event("msg_2"))
                 .containsEntry("status", "QUARANTINED")
                 .containsEntry("reason_code", "SECOND_CAPTURE");
+        expectSuspense(100_000);
     }
 
     /** Otherwise new events could push an old one back forever. */
@@ -297,6 +298,7 @@ class EventProcessingIT extends DatabaseTest {
                 .containsEntry("status", "QUARANTINED")
                 .containsEntry("reason_code", "ATTEMPTS_EXHAUSTED")
                 .containsEntry("reported_amount_minor", 100_000L);
+        expectSuspense(100_000);
     }
 
     @Test

@@ -17,10 +17,12 @@ class InboxWorker {
     private static final Logger log = LoggerFactory.getLogger(InboxWorker.class);
 
     private final Inbox inbox;
+    private final Suspense suspense;
     private final EventProcessor processor;
 
-    InboxWorker(Inbox inbox, EventProcessor processor) {
+    InboxWorker(Inbox inbox, Suspense suspense, EventProcessor processor) {
         this.inbox = inbox;
+        this.suspense = suspense;
         this.processor = processor;
     }
 
@@ -39,11 +41,11 @@ class InboxWorker {
                 facts = reading.facts();
                 if (claim.isBeyondLimit()) {
                     // The last allowed attempt never reported back: it was killed, or it lost the database.
-                    inbox.quarantine(claim, facts, Reason.ATTEMPTS_EXHAUSTED, null);
+                    giveUp(claim, facts, null);
                     return;
                 }
                 switch (reading) {
-                    case Unusable unusable -> inbox.quarantine(claim, facts, unusable.reason(), null);
+                    case Unusable unusable -> suspense.quarantine(claim, facts, unusable.reason(), null);
                     case Irrelevant _ -> inbox.ignore(claim, facts, Reason.UNKNOWN_TYPE);
                     case Understood event -> apply(claim, event);
                 }
@@ -63,7 +65,7 @@ class InboxWorker {
                         .log("Event processed");
             case PAYMENT_UNKNOWN -> {
                 log.atInfo().addKeyValue("eventId", claim.id()).log("Event waits for its payment to be registered");
-                inbox.recordFailure(claim, event.facts(), "PAYMENT_NOT_REGISTERED");
+                retryOrGiveUp(claim, event.facts(), "PAYMENT_NOT_REGISTERED");
             }
             case NOT_AVAILABLE -> {
                 // Another worker has it.
@@ -79,7 +81,7 @@ class InboxWorker {
                 inbox.quarantine(claim, facts, Reason.DATABASE_REJECTED, sqlState);
             } else {
                 log.warn("Event {} failed at attempt {}", claim.id(), claim.attempts(), failure);
-                inbox.recordFailure(
+                retryOrGiveUp(
                         claim,
                         facts,
                         sqlState != null ? sqlState : failure.getClass().getSimpleName());
@@ -87,6 +89,24 @@ class InboxWorker {
         } catch (RuntimeException e) {
             // Nothing is lost: the claim expires and the event is taken again.
             log.error("The failure of event {} could not be recorded", claim.id(), e);
+        }
+    }
+
+    private void retryOrGiveUp(Claim claim, EventFacts facts, String error) {
+        if (claim.isLast()) {
+            giveUp(claim, facts, error);
+        } else {
+            inbox.recordFailure(claim, facts, error);
+        }
+    }
+
+    /** The event has to end here, even if its money cannot be booked. The operator's list then shows the gap. */
+    private void giveUp(Claim claim, EventFacts facts, String error) {
+        try {
+            suspense.quarantine(claim, facts, Reason.ATTEMPTS_EXHAUSTED, error);
+        } catch (RuntimeException e) {
+            log.error("The money of event {} could not be booked to suspense", claim.id(), e);
+            inbox.quarantine(claim, facts, Reason.ATTEMPTS_EXHAUSTED, error);
         }
     }
 

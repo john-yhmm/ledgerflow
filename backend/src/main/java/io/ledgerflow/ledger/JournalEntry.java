@@ -26,11 +26,13 @@ record JournalEntry(
         List<JournalLine> lines) {
 
     static final String PAYMENT_CAPTURE = "PAYMENT_CAPTURE";
+    static final String UNMATCHED_CAPTURE = "UNMATCHED_CAPTURE";
 
     private static final ZoneId BOOKS = ZoneId.of("Asia/Bangkok");
 
     private static final String PROVIDER_RECEIVABLE = "1100";
     private static final String ORDER_FUNDS_HELD = "2100";
+    private static final String UNMATCHED_RECEIPTS = "2900";
 
     /**
      * The provider owes us the captured amount, and we hold it for an order that is not fulfilled yet. Commission and
@@ -54,36 +56,61 @@ record JournalEntry(
     }
 
     /**
+     * The provider owes us the money all the same, but nobody knows yet whom we hold it for. The lines name no payment,
+     * also when the event did: if it could be trusted, the money would not be here.
+     */
+    static JournalEntry of(UnmatchedCapture capture) {
+        var amount = capture.amount().minorUnits();
+        return new JournalEntry(
+                UUID.randomUUID(),
+                UNMATCHED_CAPTURE,
+                capture.id(),
+                1,
+                capture.amount(),
+                capture.capturedAt(),
+                dayInTheBooks(capture.capturedAt()),
+                capture.correlationId(),
+                List.of(
+                        new JournalLine(PROVIDER_RECEIVABLE, Side.DEBIT, amount, null),
+                        new JournalLine(UNMATCHED_RECEIPTS, Side.CREDIT, amount, null)));
+    }
+
+    /**
      * What has to be posted so that {@code correct} counts and this entry no longer does: the exact reversal, then the
      * correct entry.
      *
-     * <p>Both count on the day of the correction, so that the books of a past day never change afterwards. Each has a
-     * limit of its own: a reversal must not count before the entry that it reverses, and a posting must not count
-     * before its event.
+     * <p>Both count on the day of the correction, so that the books of a past day never change afterwards.
      */
     List<JournalEntry> correctedBy(JournalEntry correct, Instant now) {
-        var today = dayInTheBooks(now);
-        var reversal = new JournalEntry(
+        return List.of(reversedAt(now, correct.correlationId), correct.postedAt(now, revision + 2));
+    }
+
+    /** The exact opposite of this entry. It must not count before the entry that it reverses. */
+    JournalEntry reversedAt(Instant now, UUID correlationId) {
+        return new JournalEntry(
                 UUID.randomUUID(),
                 postingType,
                 sourceId,
                 revision + 1,
                 total,
                 now,
-                later(today, accountingDate),
-                correct.correlationId,
+                later(dayInTheBooks(now), accountingDate),
+                correlationId,
                 lines.stream().map(JournalLine::mirrored).toList());
-        var posting = new JournalEntry(
-                correct.id,
+    }
+
+    /** This entry, posted later than usual. It counts today, but never before its event. */
+    JournalEntry postedAt(Instant now, int revision) {
+        return new JournalEntry(
+                id,
                 postingType,
                 sourceId,
-                revision + 2,
-                correct.total,
-                correct.effectiveAt,
-                later(today, correct.accountingDate),
-                correct.correlationId,
-                correct.lines);
-        return List.of(reversal, posting);
+                revision,
+                total,
+                effectiveAt,
+                later(dayInTheBooks(now), accountingDate),
+                correlationId,
+                lines);
     }
 
     /**
@@ -105,7 +132,7 @@ record JournalEntry(
                 .sorted(Comparator.comparing(JournalLine::accountCode)
                         .thenComparing(JournalLine::side)
                         .thenComparing(JournalLine::amountMinor)
-                        .thenComparing(JournalLine::paymentId))
+                        .thenComparing(JournalLine::paymentId, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .toList();
     }
 

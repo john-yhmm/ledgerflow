@@ -133,25 +133,29 @@ class Inbox {
         finish(claim, facts, "IGNORED", reason, null);
     }
 
-    void quarantine(Claim claim, EventFacts facts, Reason reason, String error) {
-        if (finish(claim, facts, "QUARANTINED", reason, error)) {
+    /**
+     * Ends the event and nothing more. {@link Suspense#quarantine} also books the money that it reports.
+     *
+     * @return false if the event was finished or claimed again in the meantime
+     */
+    boolean quarantine(Claim claim, EventFacts facts, Reason reason, String error) {
+        var current = finish(claim, facts, "QUARANTINED", reason, error);
+        if (current) {
             log.atWarn()
                     .addKeyValue("eventId", claim.id())
                     .addKeyValue("reason", reason)
                     .log("Event quarantined");
         }
+        return current;
     }
 
     /**
-     * Plans the next attempt, or quarantines the event if this was the last one. Does nothing if the event was finished
-     * or claimed again in the meantime: then this report is outdated.
+     * Plans the next attempt. Does nothing if the event was finished or claimed again in the meantime: then this report
+     * is outdated.
      *
      * @return whether the report was still current
      */
     boolean recordFailure(Claim claim, EventFacts facts, String error) {
-        if (claim.isLast()) {
-            return finish(claim, facts, "QUARANTINED", Reason.ATTEMPTS_EXHAUSTED, error);
-        }
         return database.sql("""
                         UPDATE payments.provider_event
                         SET next_attempt_at = now() + make_interval(secs => ?), last_error = ?,

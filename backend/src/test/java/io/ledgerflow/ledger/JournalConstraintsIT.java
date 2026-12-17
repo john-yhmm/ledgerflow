@@ -121,6 +121,24 @@ class JournalConstraintsIT extends DatabaseTest {
                 .isEqualTo(new Rejection(FOREIGN_KEY_VIOLATION, "journal_line_account_code_fkey"));
     }
 
+    /** Money on 2100 is held for a payment. Without one, nobody would know whom it belongs to. */
+    @Test
+    void only_suspense_entries_may_leave_the_payment_open() throws SQLException {
+        assertThat(Rejection.of(() -> commit(Role.APP, journal -> {
+                    var entry = journal.entry(100_000);
+                    journal.lineWithoutPayment(entry, 1, "1100", "D", 100_000);
+                    journal.lineWithoutPayment(entry, 2, "2100", "C", 100_000);
+                })))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, "journal_line_payment_known"));
+        // Reaches the balance check, so the lines themselves were accepted.
+        assertThat(Rejection.of(() -> commit(Role.APP, journal -> {
+                    var entry = journal.entry(100_001);
+                    journal.lineWithoutPayment(entry, 1, "1100", "D", 100_000);
+                    journal.lineWithoutPayment(entry, 2, "2900", "C", 100_000);
+                })))
+                .isEqualTo(UNBALANCED);
+    }
+
     @ParameterizedTest
     @CsvSource({
         "2025-12-31T23:59:59+07:00, 2025-12-31, journal_entry_within_books",

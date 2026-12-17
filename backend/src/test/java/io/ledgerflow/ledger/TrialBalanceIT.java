@@ -28,6 +28,8 @@ class TrialBalanceIT extends DatabaseTest {
                     {"code": "1100", "name": "Provider receivable", "type": "ASSET",
                      "debitMinor": 0, "creditMinor": 0, "balanceMinor": 0},
                     {"code": "2100", "name": "Order funds held pending fulfilment", "type": "LIABILITY",
+                     "debitMinor": 0, "creditMinor": 0, "balanceMinor": 0},
+                    {"code": "2900", "name": "Unmatched receipts", "type": "LIABILITY",
                      "debitMinor": 0, "creditMinor": 0, "balanceMinor": 0}
                   ],
                   "totalDebitMinor": 0,
@@ -48,7 +50,9 @@ class TrialBalanceIT extends DatabaseTest {
                     {"code": "1100", "name": "Provider receivable", "type": "ASSET",
                      "debitMinor": 102550, "creditMinor": 0, "balanceMinor": 102550},
                     {"code": "2100", "name": "Order funds held pending fulfilment", "type": "LIABILITY",
-                     "debitMinor": 0, "creditMinor": 102550, "balanceMinor": 102550}
+                     "debitMinor": 0, "creditMinor": 102550, "balanceMinor": 102550},
+                    {"code": "2900", "name": "Unmatched receipts", "type": "LIABILITY",
+                     "debitMinor": 0, "creditMinor": 0, "balanceMinor": 0}
                   ],
                   "totalDebitMinor": 102550,
                   "totalCreditMinor": 102550
