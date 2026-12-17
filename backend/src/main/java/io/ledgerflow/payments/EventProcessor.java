@@ -1,7 +1,5 @@
 package io.ledgerflow.payments;
 
-import io.ledgerflow.messaging.CapturedPayment;
-import io.ledgerflow.messaging.Outbox;
 import io.ledgerflow.payments.EventReader.Understood;
 import io.ledgerflow.payments.Inbox.Claim;
 import org.springframework.stereotype.Component;
@@ -28,13 +26,13 @@ class EventProcessor {
     private final Inbox inbox;
     private final Payments payments;
     private final Suspense suspense;
-    private final Outbox outbox;
+    private final CaptureRecorder captures;
 
-    EventProcessor(Inbox inbox, Payments payments, Suspense suspense, Outbox outbox) {
+    EventProcessor(Inbox inbox, Payments payments, Suspense suspense, CaptureRecorder captures) {
         this.inbox = inbox;
         this.payments = payments;
         this.suspense = suspense;
-        this.outbox = outbox;
+        this.captures = captures;
     }
 
     @Transactional
@@ -54,10 +52,9 @@ class EventProcessor {
         var payment = found.get();
         switch (payment.apply(event.report())) {
             case CHANGED -> {
-                // Now and not at commit: the outbox event carries the new version.
-                payments.saveAndFlush(payment);
+                // Hibernate saves other changes at the commit. A capture is saved at once, because more depends on it.
                 if (payment.status() == PaymentStatus.CAPTURED) {
-                    recordCapture(claim, payment);
+                    captures.record(payment, claim.correlationId());
                 }
                 inbox.markProcessed(claim, event.facts());
             }
@@ -66,18 +63,6 @@ class EventProcessor {
             case SECOND_CAPTURE -> suspense.quarantine(claim, event.facts(), Reason.SECOND_CAPTURE, null);
         }
         return Result.DONE;
-    }
-
-    /** CAPTURED is the highest rank, so a payment gets here once. */
-    private void recordCapture(Claim claim, Payment payment) {
-        suspense.postCapture(payment, claim.correlationId());
-        outbox.announce(new CapturedPayment(
-                payment.id(),
-                payment.orderReference(),
-                payment.expectedAmount(),
-                payment.capturedAt(),
-                payment.version(),
-                claim.correlationId()));
     }
 
     /** A failure after a capture is harmless for us, but odd enough to be able to count. */

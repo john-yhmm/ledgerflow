@@ -229,10 +229,12 @@ class LedgerOracleIT extends DatabaseTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "UPDATE payments.payment SET status = 'PENDING', captured_at = NULL",
+                "UPDATE payments.payment SET status = 'PENDING', captured_at = NULL, captured_amount_minor = NULL",
                 "UPDATE payments.payment SET captured_at = captured_at + interval '1 second'",
                 "UPDATE ledger.journal_entry SET accounting_date = '2026-12-02'",
+                // Captured with an amount that nobody registered and nobody accepted.
                 "UPDATE payments.payment SET amount_minor = 1",
+                "UPDATE payments.payment SET captured_amount_minor = 1",
                 "UPDATE payments.payment SET version = 2",
                 "DELETE FROM payments.payment",
                 "DELETE FROM ledger.journal_entry",
@@ -254,8 +256,8 @@ class LedgerOracleIT extends DatabaseTest {
         run("""
                 INSERT INTO payments.payment
                     (id, provider, provider_payment_id, order_reference, amount_minor, currency, status, version,
-                     captured_at)
-                VALUES ('%s', 'simpay', 'pay_1', 'order-1', 100000, 'THB', 'CAPTURED', 1, '2026-12-01T10:00+07')""".formatted(PAYMENT));
+                     captured_at, captured_amount_minor)
+                VALUES ('%s', 'simpay', 'pay_1', 'order-1', 100000, 'THB', 'CAPTURED', 1, '2026-12-01T10:00+07', 100000)""".formatted(PAYMENT));
         run("""
                 INSERT INTO messaging.outbox_event (id, type, subject_id, payload, correlation_id)
                 VALUES (gen_random_uuid(), 'payment.captured', '%s',

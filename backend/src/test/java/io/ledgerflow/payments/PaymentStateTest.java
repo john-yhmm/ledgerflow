@@ -141,6 +141,33 @@ class PaymentStateTest {
         }
     }
 
+    /** From then on the payment is about the money that arrived, and the registered amount is history. */
+    @Test
+    void after_an_accepted_amount_later_reports_are_compared_with_that_amount() {
+        for (var from : List.of(PENDING, AUTHORIZED, FAILED)) {
+            var payment = paymentIn(from);
+
+            assertThat(payment.accept(Money.thb(100_001), AT)).isTrue();
+
+            assertThat(payment.status()).isEqualTo(CAPTURED);
+            assertThat(payment.capturedAmount()).isEqualTo(Money.thb(100_001));
+            assertThat(payment.expectedAmount()).isEqualTo(EXPECTED);
+            assertThat(payment.apply(OTHER_AMOUNT)).isEqualTo(UNCHANGED);
+            assertThat(payment.apply(new Captured(Money.thb(100_001), AT.plusSeconds(420))))
+                    .isEqualTo(SECOND_CAPTURE);
+            assertThat(payment.apply(CAPTURED_REPORT)).isEqualTo(WRONG_AMOUNT);
+        }
+    }
+
+    @Test
+    void a_captured_payment_accepts_no_other_amount() {
+        var payment = paymentIn(CAPTURED);
+
+        assertThat(payment.accept(Money.thb(100_001), AT)).isFalse();
+
+        assertThat(payment.capturedAmount()).isEqualTo(EXPECTED);
+    }
+
     private static Payment paymentIn(PaymentStatus status) {
         var payment = Payment.expect("simpay", "pay_1", "order-1", EXPECTED);
         switch (status) {

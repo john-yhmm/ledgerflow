@@ -33,7 +33,7 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                                 + "status",
                         "payments.payment INSERT amount_minor,currency,id,order_reference,provider,"
                                 + "provider_payment_id,status,version",
-                        "payments.payment UPDATE captured_at,status,version",
+                        "payments.payment UPDATE captured_amount_minor,captured_at,status,version",
                         "payments.provider_event INSERT body,correlation_id,id,key_id,provider,sent_at,signature,"
                                 + "webhook_id",
                         "payments.provider_event UPDATE attempt_limit,attempts,event_type,finished_at,last_error,"

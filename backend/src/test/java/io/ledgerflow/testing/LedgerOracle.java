@@ -106,7 +106,7 @@ public final class LedgerOracle {
             FULL JOIN %s e ON e.source_id = p.id
             FULL JOIN messaging.outbox_event o ON o.subject_id = coalesce(p.id, e.source_id)
             WHERE p.id IS NULL OR e.id IS NULL OR o.id IS NULL
-                OR e.total_minor <> p.amount_minor OR e.currency <> p.currency
+                OR e.total_minor <> p.captured_amount_minor OR e.currency <> p.currency
                 OR e.effective_at IS DISTINCT FROM p.captured_at
                 -- The day it happened. Money from suspense changes accounts on the day it is released.
                 OR (e.revision = 1 AND e.accounting_date <> coalesce(
@@ -114,9 +114,15 @@ public final class LedgerOracle {
                          WHERE release.posting_type = 'UNMATCHED_CAPTURE' AND release.revision %% 2 = 0
                            AND release.correlation_id = e.correlation_id),
                         (p.captured_at AT TIME ZONE 'Asia/Bangkok')::date))
-                OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint IS DISTINCT FROM p.amount_minor
+                OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint IS DISTINCT FROM p.captured_amount_minor
                 OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint IS DISTINCT FROM p.version
                 OR (o.payload::jsonb ->> 'timestamp')::timestamptz IS DISTINCT FROM p.captured_at
+                -- Another amount than the registered one only if an operator accepted exactly this one.
+                OR (p.captured_amount_minor <> p.amount_minor AND NOT EXISTS (
+                        SELECT FROM audit.operator_action a JOIN payments.provider_event r ON r.id = a.subject_id
+                        WHERE a.action = 'CAPTURE_ACCEPTED' AND r.provider = p.provider
+                          AND r.provider_payment_id = p.provider_payment_id AND r.occurred_at = p.captured_at
+                          AND r.reported_amount_minor = p.captured_amount_minor))
             UNION ALL
             SELECT subject_id::text FROM messaging.outbox_event GROUP BY type, subject_id HAVING count(*) > 1
             """.formatted(CURRENT_CAPTURES);

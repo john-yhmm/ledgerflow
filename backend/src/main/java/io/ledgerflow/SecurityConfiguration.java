@@ -67,6 +67,7 @@ class SecurityConfiguration {
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/provider-events/{id}/requeue",
+                                "/api/v1/provider-events/{id}/accept",
                                 "/api/v1/outbox-events/{id}/requeue")
                         .hasRole(OPERATOR)
                         .anyRequest()

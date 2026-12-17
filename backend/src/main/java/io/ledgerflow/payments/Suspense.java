@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 class Suspense {
 
     /** The ledger has no accounts in other currencies. Such captures are only in the operator's list. */
-    private static final String BOOKED_CURRENCY = "THB";
+    static final String BOOKED_CURRENCY = "THB";
 
     private final JdbcClient database;
     private final Inbox inbox;
@@ -133,7 +133,7 @@ class Suspense {
 
     /** A capture at another time stays in suspense: the customer may have been charged twice. */
     private List<UUID> release(Payment payment) {
-        var amount = payment.expectedAmount();
+        var amount = payment.capturedAmount();
         return database.sql("""
                         UPDATE payments.unmatched_capture
                         SET released_at = now()

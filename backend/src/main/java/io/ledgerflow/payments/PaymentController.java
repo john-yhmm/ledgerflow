@@ -36,6 +36,7 @@ class PaymentController {
             @NotNull @Pattern(regexp = "THB", message = "must be THB")
             String currency) {}
 
+    /** @param capturedAmountMinor what really arrived; null until then. Differs from the registered amount at times. */
     record PaymentView(
             UUID id,
             String provider,
@@ -44,6 +45,7 @@ class PaymentController {
             long amountMinor,
             String currency,
             PaymentStatus status,
+            Long capturedAmountMinor,
             Instant createdAt) {
 
         static PaymentView of(Payment payment) {
@@ -56,6 +58,9 @@ class PaymentController {
                     amount.minorUnits(),
                     amount.currency().getCurrencyCode(),
                     payment.status(),
+                    payment.status() == PaymentStatus.CAPTURED
+                            ? payment.capturedAmount().minorUnits()
+                            : null,
                     payment.createdAt());
         }
     }

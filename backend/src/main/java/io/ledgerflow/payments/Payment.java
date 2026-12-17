@@ -59,6 +59,9 @@ class Payment {
     @Column(insertable = false)
     private Instant capturedAt;
 
+    @Column(insertable = false)
+    private Long capturedAmountMinor;
+
     @Version
     private Long version;
 
@@ -93,14 +96,35 @@ class Payment {
     }
 
     private Outcome capture(Money amount, Instant at) {
-        if (!amount.equals(expectedAmount())) {
+        // Once the money is there, reports are compared with what arrived and no longer with what was expected.
+        if (!amount.equals(status == PaymentStatus.CAPTURED ? capturedAmount() : expectedAmount())) {
             return Outcome.WRONG_AMOUNT;
         }
         if (status == PaymentStatus.CAPTURED) {
             return at.equals(capturedAt) ? Outcome.UNCHANGED : Outcome.SECOND_CAPTURE;
         }
         capturedAt = at;
+        capturedAmountMinor = amount.minorUnits();
         return raiseTo(PaymentStatus.CAPTURED);
+    }
+
+    /**
+     * An operator decides that this money is for this payment, although another amount was expected. The caller must hold
+     * the row lock.
+     *
+     * @return false if the payment is captured already. This is other money then.
+     */
+    boolean accept(Money amount, Instant at) {
+        if (status == PaymentStatus.CAPTURED) {
+            return false;
+        }
+        if (!amount.currency().equals(expectedAmount().currency())) {
+            throw new IllegalArgumentException("A payment cannot be captured in another currency");
+        }
+        capturedAt = at;
+        capturedAmountMinor = amount.minorUnits();
+        status = PaymentStatus.CAPTURED;
+        return true;
     }
 
     private Outcome raiseTo(PaymentStatus reported) {
@@ -118,13 +142,13 @@ class Payment {
      */
     boolean isCapturedWith(Money amount, Instant at) {
         return status == PaymentStatus.CAPTURED
-                && amount.equals(expectedAmount())
+                && amount.equals(capturedAmount())
                 && (at == null || at.equals(capturedAt));
     }
 
     /** What the ledger has to know. Posting and correcting use the same facts, or a correction would invent a difference. */
     PaymentCapture asCapture(UUID correlationId) {
-        return new PaymentCapture(id, expectedAmount(), capturedAt, correlationId);
+        return new PaymentCapture(id, capturedAmount(), capturedAt, correlationId);
     }
 
     UUID id() {
@@ -145,6 +169,11 @@ class Payment {
 
     Money expectedAmount() {
         return new Money(amountMinor, Currency.getInstance(currency));
+    }
+
+    /** What the provider really captured. Only for a CAPTURED payment. */
+    Money capturedAmount() {
+        return new Money(capturedAmountMinor, Currency.getInstance(currency));
     }
 
     PaymentStatus status() {

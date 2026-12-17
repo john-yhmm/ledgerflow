@@ -216,6 +216,45 @@ class Inbox {
                         WHERE id = ? AND status = 'QUARANTINED'""").param(id).update() == 1;
     }
 
+    /** A quarantined event that an operator decides about. */
+    record Quarantined(String provider, String reasonCode, EventFacts facts, UUID correlationId) {}
+
+    /**
+     * Locks the event until the end of the transaction. Of two decisions at once, the second one finds nothing.
+     *
+     * @return nothing if the event does not exist or is not quarantined
+     */
+    Optional<Quarantined> lockQuarantined(UUID id) {
+        return database.sql("""
+                        SELECT provider, reason_code, event_type, provider_payment_id, reported_amount_minor,
+                               reported_currency, occurred_at, correlation_id
+                        FROM payments.provider_event WHERE id = ? AND status = 'QUARANTINED' FOR UPDATE""")
+                .param(id)
+                .query((row, number) -> new Quarantined(
+                        row.getString("provider"),
+                        row.getString("reason_code"),
+                        new EventFacts(
+                                row.getString("event_type"),
+                                row.getString("provider_payment_id"),
+                                row.getObject("reported_amount_minor", Long.class),
+                                row.getString("reported_currency"),
+                                instant(row.getObject("occurred_at", OffsetDateTime.class))),
+                        row.getObject("correlation_id", UUID.class)))
+                .optional();
+    }
+
+    /** The caller holds the lock from {@link #lockQuarantined}. */
+    void markAccepted(UUID id) {
+        database.sql("""
+                        UPDATE payments.provider_event
+                        SET status = 'PROCESSED', reason_code = NULL, finished_at = now()
+                        WHERE id = ?""").param(id).update();
+    }
+
+    private static Instant instant(OffsetDateTime time) {
+        return time == null ? null : time.toInstant();
+    }
+
     boolean exists(UUID id) {
         return database.sql("SELECT count(*) FROM payments.provider_event WHERE id = ?")
                         .param(id)

@@ -3,6 +3,9 @@ package io.ledgerflow.payments;
 import io.ledgerflow.audit.AuditLog;
 import io.ledgerflow.audit.OperatorAction;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
 import java.util.UUID;
@@ -23,12 +26,21 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/provider-events")
 class ProviderEventController {
 
+    /** @param amountMinor the reported amount, repeated by the operator to confirm it */
+    record AcceptanceRequest(
+            @NotNull Long amountMinor,
+
+            @NotBlank @Pattern(regexp = OperatorReason.FORMAT, message = OperatorReason.MESSAGE)
+            String reason) {}
+
     private final Quarantine quarantine;
+    private final CaptureAcceptance acceptance;
     private final Inbox inbox;
     private final AuditLog audit;
 
-    ProviderEventController(Quarantine quarantine, Inbox inbox, AuditLog audit) {
+    ProviderEventController(Quarantine quarantine, CaptureAcceptance acceptance, Inbox inbox, AuditLog audit) {
         this.quarantine = quarantine;
+        this.acceptance = acceptance;
         this.inbox = inbox;
         this.audit = audit;
     }
@@ -46,5 +58,11 @@ class ProviderEventController {
             throw inbox.exists(id) ? PaymentProblem.eventNotQuarantined() : PaymentProblem.eventNotFound();
         }
         audit.record(operator.getName(), OperatorAction.PROVIDER_EVENT_REQUEUED, id, request.reason());
+    }
+
+    @PostMapping(path = "/{id}/accept", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void accept(@PathVariable UUID id, @Valid @RequestBody AcceptanceRequest request, Principal operator) {
+        acceptance.accept(id, request.amountMinor(), request.reason(), operator.getName());
     }
 }

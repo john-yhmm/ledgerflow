@@ -92,7 +92,7 @@ class Quarantine {
                                 ON p.provider = e.provider AND p.provider_payment_id = e.provider_payment_id
                             WHERE e.status = 'QUARANTINED' AND e.event_type = 'payment.captured'
                               AND e.reported_amount_minor IS NOT NULL AND e.reported_currency IS NOT NULL
-                              AND (p.status = 'CAPTURED' AND p.amount_minor = e.reported_amount_minor
+                              AND (p.status = 'CAPTURED' AND p.captured_amount_minor = e.reported_amount_minor
                                    AND p.currency = e.reported_currency AND e.reason_code <> 'SECOND_CAPTURE')
                                   IS NOT TRUE
                               AND NOT %s) AS captures

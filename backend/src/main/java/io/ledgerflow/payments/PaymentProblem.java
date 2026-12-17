@@ -45,6 +45,27 @@ final class PaymentProblem extends ErrorResponseException {
                 HttpStatus.CONFLICT, "EVENT_NOT_QUARANTINED", "Only a quarantined event can be requeued.", null);
     }
 
+    static PaymentProblem eventCannotBeAccepted() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT,
+                "EVENT_CANNOT_BE_ACCEPTED",
+                "Only a capture in THB whose amount differs from the registered one can be accepted.",
+                null);
+    }
+
+    static PaymentProblem amountNotConfirmed() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT, "AMOUNT_NOT_CONFIRMED", "The provider reported another amount.", null);
+    }
+
+    static PaymentProblem alreadyCaptured() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT,
+                "PAYMENT_ALREADY_CAPTURED",
+                "The payment has been captured with another report. This is other money.",
+                null);
+    }
+
     static PaymentProblem unknownProvider() {
         return new PaymentProblem(HttpStatus.BAD_REQUEST, "PROVIDER_UNKNOWN", "There is no such provider.", null);
     }
