@@ -1,0 +1,61 @@
+package io.ledgerflow;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.ledgerflow.testing.DatabaseTest;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Everything the application's role may do, as PostgreSQL sees it. A migration that grants more, or forgets to, fails
+ * here. Whoever changes this list decides it on purpose, together with docs/security/authorization-matrix.md.
+ */
+class ApplicationPrivilegesIT extends DatabaseTest {
+
+    @Test
+    void the_application_has_exactly_these_privileges() {
+        assertThat(asSuperuser("""
+                        SELECT table_schema || '.' || table_name || ' ' || privilege_type || ' '
+                                   || string_agg(column_name, ',' ORDER BY column_name) AS privilege
+                        FROM information_schema.column_privileges
+                        WHERE grantee IN ('ledgerflow_app', 'PUBLIC')
+                          AND table_schema NOT IN ('pg_catalog', 'information_schema')
+                        GROUP BY table_schema, table_name, privilege_type
+                        HAVING privilege_type <> 'SELECT'
+                        ORDER BY 1"""))
+                .extracting(row -> row.get("privilege"))
+                .containsExactly(
+                        "audit.operator_action INSERT action,operator,reason,subject_id",
+                        "ledger.journal_entry INSERT accounting_date,correlation_id,currency,effective_at,id,"
+                                + "posting_type,source_id,total_minor",
+                        "ledger.journal_line INSERT account_code,amount_minor,entry_id,line_no,payment_id,side",
+                        "messaging.outbox_event INSERT correlation_id,id,payload,subject_id,type",
+                        "messaging.outbox_event UPDATE attempt_limit,attempts,finished_at,last_error,next_attempt_at,"
+                                + "status",
+                        "payments.payment INSERT amount_minor,currency,id,order_reference,provider,"
+                                + "provider_payment_id,status,version",
+                        "payments.payment UPDATE captured_at,status,version",
+                        "payments.provider_event INSERT body,correlation_id,id,key_id,provider,sent_at,signature,"
+                                + "webhook_id",
+                        "payments.provider_event UPDATE attempt_limit,attempts,event_type,finished_at,last_error,"
+                                + "next_attempt_at,occurred_at,provider_payment_id,reason_code,reported_amount_minor,"
+                                + "reported_currency,status");
+    }
+
+    @Test
+    void the_application_can_read_everything_except_the_audit_log_and_delete_nothing() {
+        assertThat(asSuperuser("""
+                        SELECT table_schema || '.' || table_name || ' ' || privilege_type AS privilege
+                        FROM information_schema.table_privileges
+                        WHERE grantee IN ('ledgerflow_app', 'PUBLIC')
+                          AND table_schema NOT IN ('pg_catalog', 'information_schema')
+                        ORDER BY 1"""))
+                .extracting(row -> row.get("privilege"))
+                .containsExactly(
+                        "ledger.journal_entry SELECT",
+                        "ledger.journal_line SELECT",
+                        "ledger.ledger_account SELECT",
+                        "messaging.outbox_event SELECT",
+                        "payments.payment SELECT",
+                        "payments.provider_event SELECT");
+    }
+}

@@ -50,12 +50,14 @@ The strongest objection is: "If paying you settles the customer's debt, you owe 
 |---|---|
 | The marketplace is an agent, so only its commission is revenue (IFRS 15, B34 to B38) | Reasonable for a marketplace, but a judgement |
 | The commission service is performed at fulfilment | Assumed |
-| Output VAT on the commission arises at fulfilment | **Weak.** VAT on services generally arises on payment, and funds are withheld earlier. Needs a Thai accountant. |
+| Output VAT on the commission arises at fulfilment | **Weak.** VAT on services generally arises on payment, or earlier if the tax invoice is issued or the service is used first ([Revenue Department](https://www.rd.go.th/english/37719.html)). Here the commission is taken out of funds we already hold. Needs a Thai accountant. |
 | The marketplace is VAT-registered and reclaims input VAT | Assumed |
 | One full capture per payment | Design limit of this milestone |
 | No withholding tax | Simplification |
+| The books open on 1 January 2026 | Invented for this project. Earlier dates are refused as mistakes. |
+| A provider clock may be up to five minutes ahead of ours | Assumed. Around midnight, an event can then count on the next day. |
 
-The 7% VAT rate is set by decree only until 30 September 2027, so any future calculation must read it from configuration.
+The 7% VAT rate is set by decree only until 30 September 2027 ([Forvis Mazars](https://www.forvismazars.com/th/en/insights/doing-business-in-thailand/tax/thailand-maintains-7-vat-rate-for-another-year), read on 2026-12-17), so any future calculation must read it from configuration.
 
 ## Money and rounding
 
@@ -66,13 +68,13 @@ The 7% VAT rate is set by decree only until 30 September 2027, so any future cal
 - The seller receives the remainder: gross − commission − VAT. Entries we calculate therefore always balance.
 - Figures calculated by the provider are booked as reported. If they differ from ours, the difference goes to a settlement-difference account, never into an adjusted amount.
 
-Rounding half up favours the platform on exact ties. The bias is below one satang per order and is stated here rather than hidden.
+VAT is calculated on the rounded commission. Rounding half up favours the platform on exact ties: at most half a satang for the commission and half for the VAT, so the seller can lose up to about one satang per order. Example: an order of THB 4.95 gives a commission of 49.5, rounded to 50 satang, and VAT of 3.5, rounded to 4. The seller gets 441 satang instead of 442.035.
 
 The first milestone calculates nothing, so it contains no rounding code.
 
 ## Times and dates
 
-- **Effective time** comes from the provider's event, never from the time of delivery. An event without it, or with one in the future, is quarantined.
+- **Effective time** comes from the provider's event, never from the time of delivery. An event without it, with one in the future, or with one before the books open is quarantined.
 - **Accounting date** is the effective time as a calendar day in Bangkok. 03:00 on 1 February in Bangkok is still 31 January in UTC; using UTC would put the payment in the wrong month.
 - **Posted time** is set by the database.
 
@@ -84,4 +86,15 @@ Closing a period is not implemented. When it is, late events will count on the f
 
 ## Money we know about but have not posted
 
-A capture whose amount differs from the registered amount is quarantined and **not** in the ledger, although the provider really holds that money. The trial balance still balances, so it cannot reveal the gap. The operator endpoint for quarantined events shows their total for this reason. Posting them to 2900 must come before provider settlement is built; otherwise entry 4 would credit 1100 with money that was never debited.
+These captures are **not** in the ledger, although the provider may really hold the money:
+
+| Case | Where it is visible |
+|---|---|
+| Another amount or currency than registered | Quarantine list and its total |
+| A second capture of the same payment | Quarantine list and its total |
+| A capture we cannot read completely | Quarantine list; in the total only if the amount is readable |
+| A refund or another type with an amount that we do not support | Quarantine list, not in the total, because its direction is unknown |
+| A capture whose payment is not registered yet | Nowhere for up to about 31 minutes, except in the age of the oldest waiting event; then in quarantine |
+| Two captures with the same amount **and** the same time | Nowhere. The contract has no capture id, so they look like one. Ask a real provider for one. |
+
+The trial balance still balances, so it cannot reveal the gap. Posting them to 2900 must come before provider settlement is built; otherwise entry 4 would credit 1100 with money that was never debited.

@@ -4,6 +4,7 @@ import io.ledgerflow.payments.WebhookVerifier.VerifiedWebhook;
 import io.ledgerflow.shared.Backoff;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
@@ -154,7 +155,8 @@ class Inbox {
         return database.sql("""
                         UPDATE payments.provider_event
                         SET next_attempt_at = now() + make_interval(secs => ?), last_error = ?,
-                            event_type = ?, provider_payment_id = ?, reported_amount_minor = ?, reported_currency = ?
+                            event_type = ?, provider_payment_id = ?, reported_amount_minor = ?, reported_currency = ?,
+                            occurred_at = ?
                         WHERE id = ? AND status = 'RECEIVED' AND attempts = ?""")
                         .params(
                                 RETRIES.afterAttempt(claim.attempts()).toSeconds(),
@@ -163,17 +165,23 @@ class Inbox {
                                 facts.paymentId(),
                                 facts.amountMinor(),
                                 facts.currency(),
+                                utc(facts.occurredAt()),
                                 claim.id(),
                                 claim.attempts())
                         .update()
                 == 1;
     }
 
+    private static OffsetDateTime utc(Instant time) {
+        return time == null ? null : time.atOffset(ZoneOffset.UTC);
+    }
+
     private boolean finish(Claim claim, EventFacts facts, String status, Reason reason, String error) {
         return database.sql("""
                         UPDATE payments.provider_event
                         SET status = ?, reason_code = ?, last_error = coalesce(?, last_error), finished_at = now(),
-                            event_type = ?, provider_payment_id = ?, reported_amount_minor = ?, reported_currency = ?
+                            event_type = ?, provider_payment_id = ?, reported_amount_minor = ?, reported_currency = ?,
+                            occurred_at = ?
                         WHERE id = ? AND status = 'RECEIVED' AND attempts = ?""")
                         .params(
                                 status,
@@ -183,6 +191,7 @@ class Inbox {
                                 facts.paymentId(),
                                 facts.amountMinor(),
                                 facts.currency(),
+                                utc(facts.occurredAt()),
                                 claim.id(),
                                 claim.attempts())
                         .update()

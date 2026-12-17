@@ -82,6 +82,18 @@ class PaymentStorageIT extends DatabaseTest {
     }
 
     @Test
+    void a_captured_payment_has_a_capture_time_and_no_other_has_one() {
+        var rule = new Rejection(CHECK_VIOLATION, "payment_captured_at_when_captured");
+
+        assertThat(Rejection.of(() -> database.sql("UPDATE payments.payment SET status = 'CAPTURED'")
+                        .update()))
+                .isEqualTo(rule);
+        assertThat(Rejection.of(() -> database.sql("UPDATE payments.payment SET captured_at = now()")
+                        .update()))
+                .isEqualTo(rule);
+    }
+
+    @Test
     void an_unknown_status_is_rejected() {
         assertThat(Rejection.of(() -> database.sql("UPDATE payments.payment SET status = 'REFUNDED'")
                         .update()))

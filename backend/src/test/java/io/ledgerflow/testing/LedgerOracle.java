@@ -51,8 +51,13 @@ public final class LedgerOracle {
             FULL JOIN messaging.outbox_event o ON o.subject_id = coalesce(p.id, e.source_id)
             WHERE p.id IS NULL OR e.id IS NULL OR o.id IS NULL
                 OR e.total_minor <> p.amount_minor OR e.currency <> p.currency
-                OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint <> p.amount_minor
-                OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint <> p.version
+                OR e.effective_at IS DISTINCT FROM p.captured_at
+                OR e.accounting_date <> (p.captured_at AT TIME ZONE 'Asia/Bangkok')::date
+                OR (o.payload::jsonb #>> '{data,amountMinor}')::bigint IS DISTINCT FROM p.amount_minor
+                OR (o.payload::jsonb #>> '{data,paymentVersion}')::bigint IS DISTINCT FROM p.version
+                OR (o.payload::jsonb ->> 'timestamp')::timestamptz IS DISTINCT FROM p.captured_at
+            UNION ALL
+            SELECT subject_id::text FROM messaging.outbox_event GROUP BY type, subject_id HAVING count(*) > 1
             """;
 
     private LedgerOracle() {}

@@ -28,7 +28,7 @@ flowchart LR
 | `ledger` | Accounts, posting rules, journal, trial balance | `ledger` |
 | `messaging` | Outbox, relay, notification signing and sending | `messaging` |
 | `audit` | Operator actions: who, what, why, when | `audit` |
-| `shared` | Small value types that at least two modules need: `Money`, `WebhookSecret` | none |
+| `shared` | Small value types that at least two modules need: `Money`, `WebhookSecret`, `Backoff` | none |
 
 The top package `io.ledgerflow` holds only application-wide set-up: security, clock, and the start-up check of database privileges.
 
@@ -54,7 +54,7 @@ The ledger method refuses to run without an existing transaction, so it cannot b
 | Inbox worker | 2 | `payments.provider_event` | Applies provider events |
 | Outbox relay | 1 | `messaging.outbox_event` | Sends notifications |
 
-Both poll the database. Several application instances could run at once, because rows are claimed in the database and not in memory. That has not been tested with more than one instance outside the crash test.
+Both poll the database. Several application instances could run at once, because rows are claimed in the database and not in memory. That has not been tested with more than one instance at a time.
 
 ## Data access
 
@@ -64,7 +64,7 @@ Mixing the two has one trap: Hibernate delays its UPDATE until a flush. The paym
 
 ## Observability
 
-- Each stored webhook gets a correlation id. It is saved in the inbox, the journal entry and the outbox event, and is on every related log line. It has to be stored, because the work crosses threads and process restarts.
+- Each stored webhook gets a correlation id. It is saved in the inbox, the journal entry and the outbox event, and is on the log lines of its processing and delivery. It has to be stored, because the work crosses threads and process restarts.
 - Logs are structured JSON.
 - Metrics cover accepted and rejected webhooks, the age of the oldest waiting row, and the number of quarantined and dead rows. The last three are read from the database at each scrape, so they survive a restart. Names and meaning are in the [runbook](../operations/runbook.md).
 - Tracing is deferred until there is a second service to trace into.

@@ -3,6 +3,7 @@ package io.ledgerflow.payments;
 import static io.ledgerflow.testing.SimpayWebhook.authorized;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
 import static io.ledgerflow.testing.SimpayWebhook.failed;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.ledgerflow.ledger.Ledger;
@@ -13,6 +14,7 @@ import io.ledgerflow.payments.Inbox.Claim;
 import io.ledgerflow.shared.Money;
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
+import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.Connection;
@@ -69,6 +71,10 @@ class EventProcessingIT extends DatabaseTest {
                 .isEqualTo("{\"type\":\"payment.captured\",\"timestamp\":\"2026-12-01T03:00:00Z\",\"data\":{"
                         + "\"paymentId\":\"" + payment + "\",\"orderReference\":\"order-pay_1\","
                         + "\"amountMinor\":100000,\"currency\":\"THB\",\"paymentVersion\":1}}");
+        // The day in Bangkok on which the provider captured the money, not the day on which we heard about it.
+        assertThat(database.sql("""
+                                SELECT accounting_date || ' ' || (effective_at AT TIME ZONE 'UTC')
+                                FROM ledger.journal_entry""").query(String.class).single()).isEqualTo("2026-12-01 2026-12-01 03:00:00");
         // PostgreSQL records in each row which transaction wrote it. All four must be the same.
         assertThat(database.sql("""
                                 SELECT xmin::text FROM payments.payment
@@ -79,6 +85,57 @@ class EventProcessingIT extends DatabaseTest {
                                 SELECT correlation_id FROM payments.provider_event
                                 UNION SELECT correlation_id FROM ledger.journal_entry
                                 UNION SELECT correlation_id FROM messaging.outbox_event""").query(UUID.class).list()).hasSize(1);
+    }
+
+    /** Two providers may use the same payment id for different payments. */
+    @Test
+    void an_event_never_reaches_the_payment_of_another_provider() {
+        registerPayment("pay_1", 100_000);
+        var body = captured("pay_1", 100_000).getBytes(UTF_8);
+        deliver(
+                "otherpay",
+                SimpayWebhook.signed("msg_1", Instant.now().getEpochSecond(), body, SimpayWebhook.OTHERPAY_SECRET));
+        // The same id and content from the other provider is another delivery.
+        deliver("msg_1", captured("pay_1", 100_000));
+        assertThat(count("payments.provider_event")).isEqualTo(2);
+
+        while (worker.processNext()) {}
+
+        expectCaptures(100_000);
+        assertThat(database.sql("SELECT provider || ' ' || status FROM payments.provider_event ORDER BY provider")
+                        .query(String.class)
+                        .list())
+                .containsExactly("otherpay RECEIVED", "simpay PROCESSED");
+    }
+
+    @Test
+    void a_second_capture_at_another_time_is_quarantined() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000).replace("T03:00:00Z", "T03:07:00Z"));
+
+        while (worker.processNext()) {}
+
+        expectCaptures(100_000);
+        assertThat(event("msg_1")).containsEntry("status", "PROCESSED");
+        assertThat(event("msg_2"))
+                .containsEntry("status", "QUARANTINED")
+                .containsEntry("reason_code", "SECOND_CAPTURE");
+    }
+
+    /** Otherwise new events could push an old one back forever. */
+    @Test
+    void the_event_that_has_been_due_longest_is_taken_first() {
+        deliver("msg_1", authorized("pay_1"));
+        deliver("msg_2", authorized("pay_2"));
+        database.sql(
+                        "UPDATE payments.provider_event SET next_attempt_at = now() - interval '1 hour' WHERE webhook_id = 'msg_2'")
+                .update();
+
+        assertThat(inbox.claimNext().orElseThrow().id())
+                .isEqualTo(event("msg_2").get("id"));
+        assertThat(inbox.claimNext().orElseThrow().id())
+                .isEqualTo(event("msg_1").get("id"));
     }
 
     @Test
@@ -350,6 +407,7 @@ class EventProcessingIT extends DatabaseTest {
         return (Understood) EventReader.read(claim.body(), claim.receivedAt());
     }
 
+    /** As superuser, because the application may not lock rows it cannot update. It only holds the lock. */
     private static Connection lock(String statement) throws SQLException {
         var connection = TestDatabase.connect(Role.SUPERUSER);
         connection.setAutoCommit(false);

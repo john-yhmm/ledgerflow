@@ -24,9 +24,9 @@ There is one operator and one role. There is no way to edit a journal entry, cha
 | `ledger.ledger_account` | read | owns |
 | `ledger.journal_entry` | read, insert (not the posted time) | owns; triggers still reject changes |
 | `ledger.journal_line` | read, insert | owns; triggers still reject changes |
-| `payments.payment` | read, insert, update of status columns | owns |
+| `payments.payment` | read, insert, update of status, version and capture time | owns |
 | `payments.provider_event` | read, insert, update of processing columns | owns |
 | `messaging.outbox_event` | read, insert, update of delivery columns | owns |
-| `audit.operator_action` | read, insert | owns |
+| `audit.operator_action` | insert | owns |
 
-No role used by the application can delete from any table.
+No role used by the application can delete from any table. `ApplicationPrivilegesIT` compares this table with what PostgreSQL really allows, column by column.

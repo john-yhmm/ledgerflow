@@ -6,7 +6,6 @@ set -euo pipefail
 
 require_java_25
 load_env
-exec env -i PATH="$PATH" \
-  LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS="$LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS" \
-  LEDGERFLOW_MERCHANT_WEBHOOK_SECRET="$LEDGERFLOW_MERCHANT_WEBHOOK_SECRET" \
-  "$(java_command)" "$ROOT/simulator/ProviderSimulator.java" "$@"
+# Not "env -i NAME=value": that would show the secrets in the process list for a moment.
+unset POSTGRES_PASSWORD LEDGERFLOW_OWNER_PASSWORD LEDGERFLOW_APP_PASSWORD LEDGERFLOW_OPERATOR_PASSWORD LEDGERFLOW_DB_URL
+exec "$(java_command)" "$ROOT/simulator/ProviderSimulator.java" "$@"

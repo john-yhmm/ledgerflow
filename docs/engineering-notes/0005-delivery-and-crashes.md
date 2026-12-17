@@ -16,7 +16,7 @@ The capture writes an outbox row in its own transaction. A relay sends it afterw
 |---|---|
 | before the claim | The row is still due |
 | after the claim, before sending | Due again after 90 seconds |
-| after the merchant accepted, before the mark | **Sent again with the same id** |
+| after the merchant accepted, before the mark | **Sent again with the same id**. After the last of 15 attempts it ends as DEAD, although the merchant has it. |
 
 The last row cannot be avoided. The sender can choose between "maybe twice" and "maybe never", and here it is "maybe twice". The merchant recognises the id.
 
@@ -25,7 +25,7 @@ Details that matter:
 - **No transaction while waiting.** Otherwise a slow merchant holds our connections and locks.
 - **Only 2xx is a yes.** Redirects are not followed: they would carry a signed notification to an address nobody configured.
 - **The timeout covers the whole answer.** A server that answers 200 and then sends bytes forever would otherwise stop the relay for good.
-- **A late success counts, a late failure does not.** Whichever attempt it was, the merchant has the notification. But an old failure must not disturb a newer attempt.
+- **A late success counts, a late failure does not.** Whichever attempt it was, the merchant has the notification, even if the event was given up in the meantime. But an old failure must not disturb a newer attempt.
 
 ## Alternatives rejected
 

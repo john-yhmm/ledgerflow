@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** The jar that would be deployed, as a process of its own, with its real background workers. */
@@ -37,6 +38,11 @@ public final class PackagedApplication implements AutoCloseable {
     }
 
     public static PackagedApplication start(String name, String merchantUrl) throws IOException {
+        return start(name, merchantUrl, Map.of());
+    }
+
+    public static PackagedApplication start(String name, String merchantUrl, Map<String, String> more)
+            throws IOException {
         assertThat(JAR).as("the packaged application, built before these tests").exists();
         var port = freePort();
         var log = Path.of("target", "packaged-application", name + ".log");
@@ -53,6 +59,7 @@ public final class PackagedApplication implements AutoCloseable {
         builder.environment().put("LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS", SimpayWebhook.CURRENT_SECRET);
         builder.environment().put("LEDGERFLOW_MERCHANT_URL", merchantUrl);
         builder.environment().put("LEDGERFLOW_MERCHANT_WEBHOOK_SECRET", MerchantServer.SECRET);
+        builder.environment().putAll(more);
         return new PackagedApplication(builder.start(), log, port);
     }
 

@@ -6,8 +6,9 @@ For the operator of a running application. Commands assume the repository as the
 
 | Metric (`/actuator/prometheus`) | Healthy | If not |
 |---|---|---|
-| `ledgerflow_inbox_oldest_waiting_seconds` | Close to 0 | [Events are not processed](#events-are-not-processed) |
+| `ledgerflow_inbox_oldest_waiting_seconds` | Close to 0 | [Events are not processed](#events-are-not-processed). Up to about 31 minutes are normal for a capture whose payment is not registered yet. After a requeue, it shows the full age of that event. |
 | `ledgerflow_inbox_quarantined` | 0 | [Events are quarantined](#events-are-quarantined) |
+| `ledgerflow_inbox_failed_after_capture` | Does not grow | Ask the provider why it reports a failure after a capture. If it means "taken back", the ledger is wrong. |
 | `ledgerflow_outbox_oldest_waiting_seconds` | Close to 0 | [The merchant is not told](#the-merchant-is-not-told) |
 | `ledgerflow_outbox_dead` | 0 | [The merchant is not told](#the-merchant-is-not-told) |
 | `ledgerflow_webhooks_total{result="not_stored"}` | Does not grow | The database did not answer. The provider sends these again by itself. |
@@ -17,19 +18,28 @@ No alerting is set up. These are the numbers to alert on.
 
 ## Events are quarantined
 
-Money may be involved that is **not in the ledger**. Look at the list and its total:
+Money may be involved that is **not in the ledger**. Look at the list:
 
 ```bash
 ./scripts/api.sh GET '/api/v1/provider-events?status=QUARANTINED' | jq
 ```
 
+| Field | Meaning |
+|---|---|
+| `count` | All quarantined events. The list shows 100; add `&offset=100` for the next ones. |
+| `capturesNotInLedger` | Captured money we have not posted, for each currency. Repetitions are counted once, and captures that were posted later are left out. |
+| `unclear` | Events that may also be about money but are not in that sum |
+| `events[].paymentStatus` | The state of the payment now. CAPTURED often means that the problem has been solved by a later event. |
+
 | `reasonCode` | Meaning | What to do |
 |---|---|---|
 | `AMOUNT_MISMATCH` | The provider captured another amount or currency than we registered | Find out which one is right. The registered amount cannot be changed, so a requeue ends here again. Book it outside LedgerFlow until the suspense account exists (LF-012). |
+| `SECOND_CAPTURE` | The provider reports another capture of a payment that is already captured, at another time | Compare both times with the provider. The customer may have been charged twice and may need a refund. |
+| `TYPE_NOT_SUPPORTED` | An event we cannot book, with an amount. A refund, for example. | The ledger does not contain it. Book it outside LedgerFlow. |
 | `ATTEMPTS_EXHAUSTED`, `lastError` is `PAYMENT_NOT_REGISTERED` | Nobody registered this payment | Register it, then requeue |
 | `ATTEMPTS_EXHAUSTED`, other or no `lastError` | The same technical problem ten times, or an event that kills the process | Read the logs for its correlation id. Fix the cause, then requeue. |
 | `DATABASE_REJECTED` | A bug. With `lastError` `23505`, the last protection against double posting was reached. | Do not requeue. Keep the logs and find out how two captures could get this far. |
-| `UNREADABLE`, `..._INVALID`, `TIME_IN_FUTURE` | The provider sent something that does not follow the contract | Ask the provider. A requeue reads the same bytes again and cannot help unless our code has changed. |
+| `UNREADABLE`, `..._INVALID`, `TIME_IN_FUTURE`, `TIME_BEFORE_BOOKS` | The provider sent something that does not follow the contract | Ask the provider. A requeue reads the same bytes again and cannot help unless our code has changed. |
 
 Requeue with a reason. It is stored together with your name:
 
@@ -37,13 +47,14 @@ Requeue with a reason. It is stored together with your name:
 ./scripts/api.sh POST /api/v1/provider-events/EVENT_ID/requeue '{"reason": "payment was registered late"}'
 ```
 
-An event cannot be closed without processing it. That is a known gap.
+An event cannot be closed without processing it. That is a known gap (LF-025).
 
 ## Events are not processed
 
 1. Is the application running? `curl -s http://127.0.0.1:8080/actuator/health`
-2. Read the log for `could not be recorded` and `failed at attempt`.
-3. Look for long waits in the database:
+2. Read the log for `waits for its payment to be registered`. That is not a fault: register the payment.
+3. Read the log for `could not be recorded` and `failed at attempt`.
+4. Look for long waits in the database:
 
    ```bash
    docker compose exec postgres psql --username=postgres ledgerflow -c \
@@ -93,7 +104,7 @@ Each stored webhook has a correlation id. It is in the inbox row, the journal en
 
 ```bash
 docker compose exec postgres psql --username=ledgerflow_app ledgerflow -c \
-  "SELECT correlation_id, webhook_id, event_type, status, reason_code, attempts, received_at
+  "SELECT id, correlation_id, webhook_id, event_type, status, reason_code, attempts, received_at
    FROM payments.provider_event WHERE provider_payment_id = 'PAYMENT_ID' ORDER BY received_at"
 ```
 
@@ -105,7 +116,15 @@ Then search the log for that id.
 ./scripts/api.sh GET /api/v1/ledger/trial-balance | jq
 ```
 
-`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. That alone does not prove that the books are right: a missing capture leaves them equal as well. Compare account 1100 with what the provider says it owes, and add the total of the quarantined events.
+`totalDebitMinor` and `totalCreditMinor` are always equal, because PostgreSQL refuses anything else. That alone does not prove that the books are right: a missing capture leaves them equal as well.
+
+To compare with the provider, take account 1100 and add `capturesNotInLedger` for THB. Three things make the comparison rough:
+
+- 1100 is the amount **before** provider fees. The provider's statement shows it after fees.
+- Events counted in `unclear` are not included.
+- Captures still waiting for their payment are in neither number.
+
+Real reconciliation is a separate feature (LF-017).
 
 ## Never
 

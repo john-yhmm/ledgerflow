@@ -1,6 +1,7 @@
 package io.ledgerflow.payments;
 
 import static io.ledgerflow.testing.Rejection.CHECK_VIOLATION;
+import static io.ledgerflow.testing.Rejection.NOT_NULL_VIOLATION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
@@ -14,6 +15,7 @@ import io.ledgerflow.testing.Rejection;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -71,9 +73,8 @@ class PaymentRegistrationIT extends DatabaseTest {
     void registration_is_audited_with_the_operator() {
         post(VALID).expectStatus().isCreated();
 
-        assertThat(database.sql("SELECT operator, action, subject_id, reason FROM audit.operator_action")
-                        .query()
-                        .singleRow())
+        assertThat(asSuperuser("SELECT operator, action, subject_id, reason FROM audit.operator_action"))
+                .singleElement(InstanceOfAssertFactories.map(String.class, Object.class))
                 .containsEntry("operator", "operator")
                 .containsEntry("action", "PAYMENT_REGISTERED")
                 .containsEntry(
@@ -82,12 +83,17 @@ class PaymentRegistrationIT extends DatabaseTest {
                                 .query(UUID.class)
                                 .single())
                 .containsEntry("reason", null);
+        // Written by the same transaction, so neither can exist without the other.
+        assertThat(asSuperuser(
+                        "SELECT xmin::text FROM payments.payment UNION SELECT xmin::text FROM audit.operator_action"))
+                .hasSize(1);
     }
 
     @Test
     void without_an_audit_row_there_is_no_payment() {
-        assertThatThrownBy(() -> registration.register("simpay", "pay_1", "order-1", Money.thb(100_000), null))
-                .hasMessageContaining("operator");
+        assertThat(Rejection.of(() -> registration.register("simpay", "pay_1", "order-1", Money.thb(100_000), null))
+                        .sqlState())
+                .isEqualTo(NOT_NULL_VIOLATION);
 
         assertThat(count("payments.payment")).isZero();
     }
@@ -234,6 +240,21 @@ class PaymentRegistrationIT extends DatabaseTest {
     }
 
     @Test
+    void an_id_in_the_wrong_format_is_refused_without_repeating_it() {
+        var body = new String(http.get()
+                .uri("/api/v1/payments/not-an-id")
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .exchange()
+                .expectStatus()
+                .isBadRequest()
+                .expectBody()
+                .returnResult()
+                .getResponseBodyContent());
+
+        assertThat(body).contains("BAD_REQUEST").doesNotContain("not-an-id");
+    }
+
+    @Test
     void nothing_is_allowed_without_credentials() {
         http.post()
                 .uri("/api/v1/payments")
@@ -260,6 +281,7 @@ class PaymentRegistrationIT extends DatabaseTest {
     }
 
     private long count(String table) {
-        return database.sql("SELECT count(*) FROM " + table).query(Long.class).single();
+        return (Long)
+                asSuperuser("SELECT count(*) AS rows FROM " + table).getFirst().get("rows");
     }
 }

@@ -28,7 +28,8 @@ class LedgerOracleIT extends DatabaseTest {
         run("""
                 INSERT INTO ledger.journal_entry
                     (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id)
-                VALUES ('%s', 'PAYMENT_CAPTURE', '%s', 'THB', 100000, now(), now(), gen_random_uuid())""".formatted(ENTRY, PAYMENT));
+                VALUES ('%s', 'PAYMENT_CAPTURE', '%s', 'THB', 100000, '2026-12-01T10:00+07', '2026-12-01',
+                        gen_random_uuid())""".formatted(ENTRY, PAYMENT));
         run("""
                 INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)
                 VALUES ('%1$s', 1, '1100', 'D', 100000, '%2$s'), ('%1$s', 2, '2100', 'C', 100000, '%2$s')""".formatted(ENTRY, PAYMENT));
@@ -99,13 +100,20 @@ class LedgerOracleIT extends DatabaseTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "UPDATE payments.payment SET status = 'PENDING'",
+                "UPDATE payments.payment SET status = 'PENDING', captured_at = NULL",
+                "UPDATE payments.payment SET captured_at = captured_at + interval '1 second'",
+                "UPDATE ledger.journal_entry SET accounting_date = '2026-12-02'",
                 "UPDATE payments.payment SET amount_minor = 1",
                 "UPDATE payments.payment SET version = 2",
                 "DELETE FROM payments.payment",
                 "DELETE FROM ledger.journal_entry",
                 "DELETE FROM messaging.outbox_event",
-                "UPDATE messaging.outbox_event SET payload = replace(payload, '100000', '1')"
+                "UPDATE messaging.outbox_event SET payload = replace(payload, '100000', '1')",
+                "UPDATE messaging.outbox_event SET payload = replace(payload, 'amountMinor', 'amount')",
+                """
+                ALTER TABLE messaging.outbox_event DROP CONSTRAINT outbox_event_one_per_subject;
+                INSERT INTO messaging.outbox_event (id, type, subject_id, payload, correlation_id)
+                SELECT gen_random_uuid(), type, subject_id, payload, correlation_id FROM messaging.outbox_event"""
             })
     void notices_when_payment_entry_and_event_disagree(String damage) throws SQLException {
         storePaymentAndEvent();
@@ -116,12 +124,14 @@ class LedgerOracleIT extends DatabaseTest {
     private void storePaymentAndEvent() throws SQLException {
         run("""
                 INSERT INTO payments.payment
-                    (id, provider, provider_payment_id, order_reference, amount_minor, currency, status, version)
-                VALUES ('%s', 'simpay', 'pay_1', 'order-1', 100000, 'THB', 'CAPTURED', 1)""".formatted(PAYMENT));
+                    (id, provider, provider_payment_id, order_reference, amount_minor, currency, status, version,
+                     captured_at)
+                VALUES ('%s', 'simpay', 'pay_1', 'order-1', 100000, 'THB', 'CAPTURED', 1, '2026-12-01T10:00+07')""".formatted(PAYMENT));
         run("""
                 INSERT INTO messaging.outbox_event (id, type, subject_id, payload, correlation_id)
                 VALUES (gen_random_uuid(), 'payment.captured', '%s',
-                        '{"data": {"amountMinor": 100000, "paymentVersion": 1}}', gen_random_uuid())""".formatted(PAYMENT));
+                        '{"timestamp": "2026-12-01T03:00:00Z", "data": {"amountMinor": 100000, "paymentVersion": 1}}',
+                        gen_random_uuid())""".formatted(PAYMENT));
     }
 
     private void assertRejected(String reason) {

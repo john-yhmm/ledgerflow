@@ -1,6 +1,6 @@
 # 0002. Payment state that does not depend on event order
 
-2026-12-17. Feature LF-003. Status: implemented and tested. Reading events from webhooks comes with LF-004 and LF-005.
+2026-12-17. Feature LF-003. Status: implemented and tested. Changed after the review: a second capture at another time is no longer ignored. See [note 0006](0006-review.md).
 
 ## Problem
 
@@ -12,13 +12,14 @@ Engineering: "the last event wins" makes the result depend on network timing. So
 
 The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only raise the payment to a higher rank. The state is therefore the highest rank reported so far. A maximum gives the same result in any order and with any repetition.
 
-`Payment.apply` returns one of three outcomes:
+`Payment.apply` returns one of four outcomes:
 
 | Outcome | Meaning | What the caller will do (LF-005) |
 |---|---|---|
 | `CHANGED` | The rank went up | Store it; if it is now CAPTURED, post the entry and write the outbox event |
 | `UNCHANGED` | Repeated or outdated | Nothing |
-| `CONTRADICTION` | Captured with another amount or currency | Quarantine it for a person |
+| `WRONG_AMOUNT` | Captured with another amount or currency | Quarantine it for a person |
+| `SECOND_CAPTURE` | Captured before, at another time | Quarantine it for a person |
 
 Because CAPTURED is the highest rank, a payment can become CAPTURED only once. That is what allows the ledger posting to hang on this one transition.
 
@@ -61,7 +62,7 @@ Each rule was removed or broken in a copy of the code, and all tests were run.
 
 The last row is why this exercise is worth doing: every test was green, and one wrong change would still have gone unnoticed.
 
-`PaymentStateTest` covers all 20 combinations of state and event (wrong amount and wrong currency separately) and all 363 sequences of one to five events.
+`PaymentStateTest` covers every combination of state and event and all 363 sequences of one to five events.
 
 ## Limits
 

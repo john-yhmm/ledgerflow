@@ -14,9 +14,9 @@ Database behaviour is always tested on a real PostgreSQL of the version we use, 
 ## Rules
 
 1. **Never put `@Transactional` on a database test.** It rolls back at the end, so the balance trigger, which fires at commit, would never run. The test would pass without testing anything. A structure test enforces this.
-2. **Connect as `ledgerflow_app`.** The container's default user is a superuser and would hide a missing grant.
+2. **Connect as `ledgerflow_app`.** The container's default user is a superuser and would hide a missing grant. `asSuperuser` in `DatabaseTest` is for what the application may not touch: reading the audit log, or giving a row an old date.
 3. **A rejection test names its reason.** It checks the SQL state and the constraint, and has a valid twin that succeeds. Otherwise a typing error also counts as "rejected".
-4. **Background workers are off in tests.** Tests call one step at a time. Only the crash test polls.
+4. **Background workers are off in tests.** Tests call one step at a time. Only the tests that start the packaged application poll.
 5. **Do not weaken a test to make code pass.** If the test is wrong, say why before changing it.
 
 ## Race tests
@@ -36,7 +36,7 @@ For each protection, the test has been seen to fail with the protection removed.
 
 - Every entry balances and equals its total.
 - Every capture entry has exactly one debit on 1100 and one credit on 2100.
-- A payment is CAPTURED exactly when it has one capture entry and one outbox event for the same amount.
+- A payment is CAPTURED exactly when it has one capture entry and one outbox event, with the same amount and time and the right accounting date.
 - The balances of 1100 and 2100 equal the literal number the test declared.
 
 The last check matters most. The others compare the system with itself, so they would all pass on a system that does nothing or that swaps the two accounts. A separate test corrupts data on purpose to show that each check can fail.
@@ -49,10 +49,14 @@ The last check matters most. The others compare the system with itself, so they 
 | Second webhook id for the same capture | One entry, second event IGNORED |
 | Any order of authorized, failed, captured | CAPTURED, one entry |
 | Amount or currency differs | QUARANTINED, no entry |
+| Second capture of a payment at another time | One entry, second event QUARANTINED |
+| Same payment id at another provider | The other provider's payment is not touched |
 | Unreadable JSON, decimal amount, missing or future time | QUARANTINED |
 | Webhook before the payment is registered | Retried, then captured |
 | Commit fails | Nothing saved, attempt counted, retry succeeds |
 | Process killed during processing | Nothing saved, retry after restart succeeds |
+| PostgreSQL freezes, or all connections are in use | 503, nothing acknowledged, threads come back by themselves |
+| Merchant holds a notification | Other payments are still captured |
 | Merchant returns 500, times out, or drops the reply | Sent again with the same id |
 | Attempts used up | QUARANTINED or DEAD, visible, can be requeued |
 
@@ -66,3 +70,4 @@ Not tested yet, so no number may be quoted. When it is, the note must state the 
 - The crash tests kill the application at two chosen points: inside the processing transaction, and after the merchant received a notification. The other points rest on PostgreSQL's transaction guarantees and on the commit-failure test.
 - After a kill, the tests do not wait a minute for the claim to expire. They make the row due by hand.
 - `verify.sh` can be fooled by someone who edits its reports. Run it yourself before accepting a feature.
+- Some acceptance steps were checked by hand and not by a test. `feature-list.json` says which, and `verify.sh` prints how many.

@@ -26,7 +26,7 @@ LedgerFlow is a simulation built to study and demonstrate that problem. It uses 
 | F4 | Repeated, reordered and concurrent webhooks lead to the same payment state and the same ledger |
 | F5 | A capture updates the payment, posts one balanced journal entry and creates one outbox event, atomically |
 | F6 | A captured payment leads to a signed notification to the merchant URL, delivered at least once |
-| F7 | Events that cannot be processed are visible with their amounts, and an operator can requeue them with a reason |
+| F7 | Events that cannot be processed are visible with their amounts, and an operator can requeue them with a reason. This includes second captures, and types we do not support if they carry an amount. |
 | F8 | An operator can read a trial balance calculated from the journal |
 
 ## Non-functional requirements

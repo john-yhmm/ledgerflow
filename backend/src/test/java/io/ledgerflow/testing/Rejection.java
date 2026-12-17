@@ -15,6 +15,7 @@ public record Rejection(String sqlState, String constraint) {
     public static final String CHECK_VIOLATION = "23514";
     public static final String UNIQUE_VIOLATION = "23505";
     public static final String FOREIGN_KEY_VIOLATION = "23503";
+    public static final String NOT_NULL_VIOLATION = "23502";
     public static final String RESTRICT_VIOLATION = "23001";
     public static final String INSUFFICIENT_PRIVILEGE = "42501";
 

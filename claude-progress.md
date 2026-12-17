@@ -7,9 +7,30 @@ Newest first. Only results that were produced by running something are listed as
 | | |
 |---|---|
 | Branch | `feat/payment-capture`, not pushed |
-| Features passing | 10 of 24 (LF-001 to LF-010): the first milestone |
+| Features passing | 10 of 25 (LF-001 to LF-010): the first milestone |
 | Application | Complete for the first milestone: webhook to ledger to signed notification |
-| Next task | Review by the four project agents, then the owner decides about merging |
+| Next task | The owner decides about merging and pushing. After that LF-011 (reversals) and LF-012 (suspense account). |
+
+## 2026-12-17: independent review and its fixes
+
+**Done**
+- Four read-only reviewers. Their findings, what was changed and what was not: `docs/engineering-notes/0006-review.md`.
+- `V7` to `V9`: capture time, limits for journal dates, no read access to the audit log.
+- **Changed rule:** a second capture of a payment at another time is quarantined and no longer ignored.
+- **Changed rule:** an event of an unsupported type is quarantined if it carries an amount.
+- `feature-list.json` names the proof of each acceptance step. LF-025 (closing a quarantined event) is new.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 145 unit tests and 279 database tests.
+- 39 changes to the code, one at a time: 38 noticed, 1 cannot be noticed (explained in the note).
+- Upgrade in a throwaway copy: previous commit with a captured payment, then `V7` to `V9`, then the demo again.
+- Search of the whole git history for secrets: none.
+
+**Open for the owner**
+- `.claude/settings.json` allows `git diff *` and `git log *` without asking. `git diff --no-index` can show any file, also `.env`. The security reviewer suggests allowing only exact commands. Not changed, because permissions are the owner's decision.
+- `CLAUDE.md` says that all modules may use `shared`. In the code, `audit` may not and does not need to.
+- `paymentVersion` in the notification has no use until there is a second kind of event.
+- `./init.sh` has to run once in the existing checkout: it adds the webhook secrets and runs `V2` to `V9`.
 
 ## 2026-12-17: relay, crash tests, metrics, simulator (LF-007 to LF-010)
 

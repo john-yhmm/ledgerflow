@@ -17,6 +17,7 @@ grep -q '^listening' "$merchant_log" || fail "The simulated merchant did not sta
 held_funds() { ./scripts/api.sh GET /api/v1/ledger/trial-balance | jq '.accounts[] | select(.code == "2100") | .balanceMinor'; }
 
 payment="pay_demo_$(date +%s)"
+captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 before=$(held_funds)
 
 echo "== Register an expected payment of THB 1,000.00"
@@ -25,12 +26,12 @@ id=$(./scripts/api.sh POST /api/v1/payments \
 echo "registered $id"
 
 echo "== The provider sends the capture three times at once, again under another id, and 'authorized' last"
-./scripts/simulator.sh send captured "$payment" 100000 --times=3
-./scripts/simulator.sh send captured "$payment" 100000
+./scripts/simulator.sh send captured "$payment" 100000 --at="$captured_at" --times=3
+./scripts/simulator.sh send captured "$payment" 100000 --at="$captured_at"
 ./scripts/simulator.sh send authorized "$payment"
 echo "== Somebody changes a webhook after signing, and somebody sends an old one again (both must get 401)"
 for trick in --tamper --age=3600; do
-  if ./scripts/simulator.sh send captured "$payment" 100000 "$trick"; then
+  if ./scripts/simulator.sh send captured "$payment" 100000 --at="$captured_at" "$trick"; then
     fail "The application accepted a webhook with $trick."
   fi
 done

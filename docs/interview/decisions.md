@@ -15,11 +15,11 @@ No. The merchant gets each notification at least once. If the answer is lost, I 
 *Evidence: `CrashRecoveryIT`, `OutboxRelayIT`.*
 
 **How do you stop double posting?**
-Three layers. The inbox has a unique key on provider, id and body hash. The payment row is locked, and its state machine lets it become CAPTURED only once. The ledger has a unique key per payment. The third should never be reached. If it is, that is a bug, and it raises an alarm and is not ignored.
+Three layers. The inbox has a unique key on provider, id and body hash. The payment row is locked, and its state machine lets it become CAPTURED only once. The ledger has a unique key per payment. The third should never be reached. If it is, that is a bug: the event is quarantined and an error is logged.
 *[Note 0004](../engineering-notes/0004-claim-and-process.md)*
 
 **Events arrive in the wrong order. What happens?**
-The states have a rank, and a payment only moves up. The result is a maximum, and a maximum does not depend on order.
+The states have a rank, and a payment only moves up. The status is a maximum, and a maximum does not depend on order. One thing does: if the provider reports two captures with different times, the first one processed is posted. The second is not hidden, it goes to a person, because the customer may have been charged twice.
 *[Note 0002](../engineering-notes/0002-payment-state.md)*
 
 **Why not process the webhook inside the request?**
@@ -31,7 +31,7 @@ There is one application, and nobody else reads these events. PostgreSQL gives m
 *[ADR 0002](../architecture/adr/0002-use-postgresql-for-data-queues-and-locking-no-message-broker.md)*
 
 **What if a worker just freezes?**
-PostgreSQL ends its transaction after 15 seconds and releases the locks, because the application's role has a time limit. After 60 seconds another worker takes the event. If the frozen one wakes up, its attempt number is outdated, and it stops before changing anything.
+PostgreSQL ends its transaction after 15 seconds and releases the locks, because the application's role has a time limit. If the network dies silently, the driver gives up after 20 seconds. After 60 seconds another worker takes the event. If the frozen one wakes up, its attempt number is outdated, and it stops before changing anything.
 
 **Why is the balance check in the database and not in Java?**
 Java protects one code path. The rule must hold for every writer. It is a deferred trigger, because an entry is several rows and is incomplete until the last one.
@@ -46,11 +46,11 @@ The webhook proves one thing: the money was captured. It does not prove that the
 *[Accounting model](../domain/accounting-model.md)*
 
 **How do you know your tests are any good?**
-I removed each protection and looked at whether a test fails. Once nothing failed, and I added the missing test. Race tests do not just start threads: they hold a lock and wait until PostgreSQL reports the other session as blocked.
+I removed each protection and looked at whether a test fails. Then independent reviewers looked for changes that would still survive, and found some: an entry could have been booked on the wrong day without any test noticing. Those gaps are closed. Race tests do not just start threads: they hold a lock and wait until PostgreSQL reports the other session as blocked.
 *Tables in the [engineering notes](../engineering-notes/).*
 
 **What happens to money you cannot match?**
-It is quarantined and shown to an operator with its total. It is not in the ledger yet, and I know that this is the biggest accounting gap. The next step is a suspense account.
+It is quarantined and shown to an operator with its total, also refunds and second charges. It is not in the ledger yet, and I know that this is the biggest accounting gap. The next step is a suspense account.
 
 **What would you do before real use?**
 TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, the suspense account, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.

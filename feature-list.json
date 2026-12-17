@@ -1,8 +1,9 @@
 {
   "rules": [
-    "Never delete or soften a requirement. Replace it only with the owner's approval, and say so in claude-progress.md.",
-    "passes is true only after ./scripts/verify.sh full ran every test listed in tests, and all of them passed.",
-    "verify.sh full fails when a feature with passes true lists no tests, or a test that did not run and pass."
+    "Never delete or soften a requirement. Replace it only with the owner's approval, and say so in claude-progress.md. verify.sh compares this file with the main branch.",
+    "passes is true only after ./scripts/verify.sh full ran every test named as proof, and all of them passed.",
+    "Each acceptance step of a passing feature names its proof: 'TestClass#method', or 'manual: date, what was done' when no test can show it.",
+    "verify.sh full fails when a step of a passing feature has no proof, or when a named test did not run and pass."
   ],
   "features": [
     {
@@ -12,18 +13,43 @@
       "description": "A clean checkout can be built, started and verified with documented commands, and the application runs with a restricted database role.",
       "dependencies": [],
       "acceptance": [
-        "./init.sh creates .env only if it is missing, starts PostgreSQL, migrates, and ends with a healthy application",
-        "The application connects as ledgerflow_app, which cannot create objects and has lock and transaction time limits",
-        "Everything except the health endpoint is refused without credentials",
-        "Undeclared module dependencies and cycles fail the build",
-        "verify.sh quick always reports PARTIAL; verify.sh full exits with an error when Docker is not available"
-      ],
-      "tests": [
-        "ModuleStructureTest",
-        "OperatorPropertiesTest",
-        "ApplicationSecurityIT",
-        "DatabaseRolesIT",
-        "TestRulesTest"
+        {
+          "step": "./init.sh creates .env only if it is missing, starts PostgreSQL, migrates, and ends with a healthy application",
+          "proof": [
+            "manual: 2026-12-17, ./init.sh in an empty copy of the repository with its own database, and twice in the owner's checkout; .env unchanged by the second run"
+          ]
+        },
+        {
+          "step": "The application connects as ledgerflow_app, which cannot create objects and has lock and transaction time limits",
+          "proof": [
+            "DatabaseRolesIT#the_application_connects_with_its_own_role",
+            "DatabaseRolesIT#the_application_cannot_create_objects_or_leave_its_role",
+            "DatabaseRolesIT#the_application_role_has_limits",
+            "DatabaseRolesIT#neither_role_is_privileged",
+            "ApplicationPrivilegesIT#the_application_has_exactly_these_privileges"
+          ]
+        },
+        {
+          "step": "Everything except the health endpoint is refused without credentials",
+          "proof": [
+            "ApplicationSecurityIT#metrics_are_refused_without_credentials",
+            "ApplicationSecurityIT#anything_not_listed_is_refused_even_for_the_operator",
+            "ApplicationSecurityIT#health_is_public_and_shows_no_details"
+          ]
+        },
+        {
+          "step": "Undeclared module dependencies and cycles fail the build",
+          "proof": [
+            "ModuleStructureTest#modules_respect_their_declared_dependencies",
+            "ModuleStructureTest#the_declared_dependencies_are_the_agreed_ones"
+          ]
+        },
+        {
+          "step": "verify.sh quick always reports PARTIAL; verify.sh full exits with an error when Docker is not available",
+          "proof": [
+            "manual: 2026-12-17, verify.sh run with edited, committed-edited and renamed migrations, without Docker, with JDK 23 and with false claims; each was refused"
+          ]
+        }
       ],
       "passes": true
     },
@@ -36,23 +62,70 @@
         "LF-001"
       ],
       "acceptance": [
-        "A capture of THB 1,000.00 debits 1100 and credits 2100 with 100000 satang each",
-        "An entry with missing, unequal or extra lines cannot be committed, as the application role or as the owner",
-        "Posted entries and lines cannot be updated, deleted or truncated, as the application role or as the owner",
-        "A second capture entry for the same payment is rejected, also when two sessions post at the same time",
-        "Posting without an existing transaction is refused",
-        "accounting_date is the Bangkok day of the capture time",
-        "The trial balance is calculated from journal lines and its debits equal its credits",
-        "The application refuses to start if its role could change the journal"
-      ],
-      "tests": [
-        "JournalConstraintsIT",
-        "LedgerPostingIT",
-        "TrialBalanceIT",
-        "JournalPrivilegeCheckIT",
-        "LedgerOracleIT",
-        "PaymentCapturePostingTest",
-        "MoneyTest"
+        {
+          "step": "A capture of THB 1,000.00 debits 1100 and credits 2100 with 100000 satang each",
+          "proof": [
+            "LedgerPostingIT#a_capture_is_stored_as_one_balanced_entry",
+            "PaymentCapturePostingTest#a_capture_moves_the_amount_from_order_funds_held_to_the_provider_receivable"
+          ]
+        },
+        {
+          "step": "An entry with missing, unequal or extra lines cannot be committed, as the application role or as the owner",
+          "proof": [
+            "JournalConstraintsIT#an_unbalanced_entry_cannot_be_committed",
+            "JournalConstraintsIT#lines_cannot_be_added_to_a_posted_entry",
+            "JournalConstraintsIT#a_balanced_entry_is_accepted"
+          ]
+        },
+        {
+          "step": "Posted entries and lines cannot be updated, deleted or truncated, as the application role or as the owner",
+          "proof": [
+            "JournalConstraintsIT#the_application_has_no_privilege_to_change_posted_rows",
+            "JournalConstraintsIT#triggers_stop_even_the_owner_from_changing_posted_rows",
+            "JournalConstraintsIT#without_the_triggers_the_same_changes_would_work"
+          ]
+        },
+        {
+          "step": "A second capture entry for the same payment is rejected, also when two sessions post at the same time",
+          "proof": [
+            "LedgerPostingIT#a_second_capture_posting_for_a_payment_is_rejected",
+            "LedgerPostingIT#of_two_simultaneous_postings_for_a_payment_only_the_first_is_kept"
+          ]
+        },
+        {
+          "step": "Posting without an existing transaction is refused",
+          "proof": [
+            "LedgerPostingIT#posting_without_a_transaction_is_refused"
+          ]
+        },
+        {
+          "step": "accounting_date is the Bangkok day of the capture time",
+          "proof": [
+            "PaymentCapturePostingTest#the_accounting_date_is_the_day_in_bangkok",
+            "EventProcessingIT#a_capture_changes_payment_ledger_and_outbox_in_one_transaction"
+          ]
+        },
+        {
+          "step": "The trial balance is calculated from journal lines and its debits equal its credits",
+          "proof": [
+            "TrialBalanceIT#balances_are_the_sum_of_all_journal_lines",
+            "TrialBalanceTest#debits_and_credits_are_added_separately",
+            "TrialBalanceTest#a_balance_is_positive_on_the_normal_side_of_the_account"
+          ]
+        },
+        {
+          "step": "The application refuses to start if its role could change the journal",
+          "proof": [
+            "JournalPrivilegeCheckIT#the_application_does_not_start_as_the_owner_of_the_journal",
+            "JournalPrivilegeCheckIT#one_privilege_too_many_is_noticed"
+          ]
+        },
+        {
+          "step": "No entry is dated before the books open, or before the Bangkok day on which its event happened",
+          "proof": [
+            "JournalConstraintsIT#the_date_is_inside_the_books_and_not_before_the_event"
+          ]
+        }
       ],
       "passes": true
     },
@@ -65,17 +138,54 @@
         "LF-002"
       ],
       "acceptance": [
-        "Registration stores order reference, provider payment id, amount and currency, and writes an audit row in the same transaction",
-        "Registering the same provider payment id again returns a conflict and changes nothing",
-        "Amounts that are zero, negative, decimal or text, and currencies other than THB, are refused",
-        "Every cell of the state table in docs/domain/domain-model.md is covered",
-        "Every order of authorized, failed and captured ends in CAPTURED",
-        "The application role cannot change the expected amount or currency"
-      ],
-      "tests": [
-        "PaymentStateTest",
-        "PaymentRegistrationIT",
-        "PaymentStorageIT"
+        {
+          "step": "Registration stores order reference, provider payment id, amount and currency, and writes an audit row in the same transaction",
+          "proof": [
+            "PaymentRegistrationIT#a_payment_is_registered_and_can_be_read_back",
+            "PaymentRegistrationIT#registration_is_audited_with_the_operator",
+            "PaymentRegistrationIT#without_an_audit_row_there_is_no_payment"
+          ]
+        },
+        {
+          "step": "Registering the same provider payment id again returns a conflict and changes nothing",
+          "proof": [
+            "PaymentRegistrationIT#registering_the_same_provider_payment_again_changes_nothing",
+            "PaymentRegistrationIT#of_two_simultaneous_registrations_one_gets_a_conflict"
+          ]
+        },
+        {
+          "step": "Amounts that are zero, negative, decimal or text, and currencies other than THB, are refused",
+          "proof": [
+            "PaymentRegistrationIT#unclear_or_impossible_input_is_refused"
+          ]
+        },
+        {
+          "step": "Every cell of the state table in docs/domain/domain-model.md is covered",
+          "proof": [
+            "PaymentStateTest#each_event_in_each_state"
+          ]
+        },
+        {
+          "step": "Every order of authorized, failed and captured ends in CAPTURED",
+          "proof": [
+            "PaymentStateTest#the_final_state_does_not_depend_on_order_or_repetition",
+            "EventProcessingIT#every_order_of_events_gives_the_same_payment_and_ledger"
+          ]
+        },
+        {
+          "step": "The application role cannot change the expected amount or currency",
+          "proof": [
+            "PaymentStorageIT#what_was_expected_and_who_did_it_cannot_be_changed",
+            "ApplicationPrivilegesIT#the_application_has_exactly_these_privileges"
+          ]
+        },
+        {
+          "step": "A second capture of a payment at another time is reported, not taken for a repetition",
+          "proof": [
+            "PaymentStateTest#of_two_captures_at_different_times_the_second_is_always_reported",
+            "EventProcessingIT#a_second_capture_at_another_time_is_quarantined"
+          ]
+        }
       ],
       "passes": true
     },
@@ -88,20 +198,64 @@
         "LF-003"
       ],
       "acceptance": [
-        "A valid webhook is answered with 200 after its exact bytes are committed",
-        "Missing, malformed, repeated or wrong signature headers are answered with 401 and store nothing",
-        "A timestamp more than five minutes away is refused",
-        "Both secrets are accepted during a key rotation, and the key used is recorded",
-        "A body above 64 KB is answered with 413 and stores nothing",
-        "The same webhook twice, one after the other or at the same time, gives one inbox row and two 200 answers",
-        "The same id with a different body is stored as a second row",
-        "A database failure is answered with 503, never 200"
-      ],
-      "tests": [
-        "WebhookSecretTest",
-        "WebhookVerifierTest",
-        "ProvidersTest",
-        "WebhookEndpointIT"
+        {
+          "step": "A valid webhook is answered with 200 after its exact bytes are committed",
+          "proof": [
+            "WebhookEndpointIT#a_valid_webhook_is_stored_byte_for_byte_and_acknowledged"
+          ]
+        },
+        {
+          "step": "Missing, malformed, repeated or wrong signature headers are answered with 401 and store nothing",
+          "proof": [
+            "WebhookVerifierTest#each_header_must_appear_exactly_once",
+            "WebhookVerifierTest#malformed_headers_are_rejected",
+            "WebhookVerifierTest#a_changed_body_id_or_timestamp_is_rejected",
+            "WebhookEndpointIT#a_forged_webhook_is_refused_and_leaves_no_trace",
+            "WebhookEndpointIT#the_answer_does_not_say_why_a_webhook_was_refused"
+          ]
+        },
+        {
+          "step": "A timestamp more than five minutes away is refused",
+          "proof": [
+            "WebhookVerifierTest#the_timestamp_may_be_five_minutes_off"
+          ]
+        },
+        {
+          "step": "Both secrets are accepted during a key rotation, and the key used is recorded",
+          "proof": [
+            "WebhookVerifierTest#both_secrets_are_accepted_and_the_one_used_is_known",
+            "WebhookEndpointIT#during_a_rotation_the_older_secret_still_works_and_is_recorded"
+          ]
+        },
+        {
+          "step": "A body above 64 KB is answered with 413 and stores nothing",
+          "proof": [
+            "WebhookEndpointIT#a_larger_body_is_refused_even_with_a_valid_signature",
+            "WebhookEndpointIT#a_huge_body_is_refused_without_reading_it",
+            "WebhookEndpointIT#the_largest_allowed_body_is_stored"
+          ]
+        },
+        {
+          "step": "The same webhook twice, one after the other or at the same time, gives one inbox row and two 200 answers",
+          "proof": [
+            "WebhookEndpointIT#a_repeated_webhook_is_acknowledged_but_stored_once",
+            "WebhookEndpointIT#the_same_webhook_twice_at_the_same_moment_is_stored_once"
+          ]
+        },
+        {
+          "step": "The same id with a different body is stored as a second row",
+          "proof": [
+            "WebhookEndpointIT#the_same_id_with_another_body_is_kept_as_well"
+          ]
+        },
+        {
+          "step": "A database failure is answered with 503, never 200",
+          "proof": [
+            "WebhookEndpointIT#when_the_database_does_not_answer_the_webhook_is_not_acknowledged",
+            "DatabaseOutageIT#with_all_connections_in_use_a_webhook_gets_503_within_seconds",
+            "DatabaseOutageIT#a_webhook_is_never_acknowledged_by_a_frozen_database"
+          ]
+        }
       ],
       "passes": true
     },
@@ -114,18 +268,62 @@
         "LF-004"
       ],
       "acceptance": [
-        "A captured event produces one CAPTURED payment, one entry and one outbox event in one transaction",
-        "Two event ids for the same capture, processed by two workers at the same time, produce one entry",
-        "Two workers on the same event: the second passes over it without waiting",
-        "If the commit fails, nothing is saved, the attempt is counted and a retry succeeds",
-        "The attempt is counted before processing begins",
-        "A late failure report cannot change an event that is already finished or claimed again",
-        "An event that arrives before its payment is registered is retried and then applied"
-      ],
-      "tests": [
-        "EventProcessingIT",
-        "EventReaderTest",
-        "BackoffTest"
+        {
+          "step": "A captured event produces one CAPTURED payment, one entry and one outbox event in one transaction",
+          "proof": [
+            "EventProcessingIT#a_capture_changes_payment_ledger_and_outbox_in_one_transaction"
+          ]
+        },
+        {
+          "step": "Two event ids for the same capture, processed by two workers at the same time, produce one entry",
+          "proof": [
+            "EventProcessingIT#two_ids_for_one_capture_processed_at_the_same_moment_give_one_entry"
+          ]
+        },
+        {
+          "step": "Two workers on the same event: the second passes over it without waiting",
+          "proof": [
+            "EventProcessingIT#a_second_worker_passes_over_an_event_that_is_being_processed"
+          ]
+        },
+        {
+          "step": "If the commit fails, nothing is saved, the attempt is counted and a retry succeeds",
+          "proof": [
+            "EventProcessingIT#if_the_commit_fails_nothing_is_saved_and_a_retry_succeeds"
+          ]
+        },
+        {
+          "step": "The attempt is counted before processing begins",
+          "proof": [
+            "EventProcessingIT#the_attempt_is_counted_and_committed_before_the_work_begins"
+          ]
+        },
+        {
+          "step": "A late failure report cannot change an event that is already finished or claimed again",
+          "proof": [
+            "EventProcessingIT#a_late_failure_report_cannot_touch_a_newer_claim",
+            "EventProcessingIT#a_late_failure_report_cannot_reopen_a_finished_event"
+          ]
+        },
+        {
+          "step": "An event that arrives before its payment is registered is retried and then applied",
+          "proof": [
+            "EventProcessingIT#an_event_that_arrives_before_its_payment_is_applied_later"
+          ]
+        },
+        {
+          "step": "An event never changes a payment of another provider",
+          "proof": [
+            "EventProcessingIT#an_event_never_reaches_the_payment_of_another_provider"
+          ]
+        },
+        {
+          "step": "A slow merchant or a frozen database does not stop the background work for good",
+          "proof": [
+            "BackgroundWorkIT#a_merchant_that_does_not_answer_does_not_stop_the_capture_of_other_payments",
+            "DatabaseOutageIT#a_statement_without_an_answer_ends_by_itself"
+          ]
+        }
       ],
       "passes": true
     },
@@ -138,17 +336,71 @@
         "LF-005"
       ],
       "acceptance": [
-        "A different amount or currency, unreadable JSON and a decimal amount are quarantined without retries and without an entry",
-        "Events that use up their attempts are quarantined",
-        "The operator list shows quarantined events and the total reported amount per currency",
-        "Requeue needs a reason, writes an audit row in the same transaction, and works only on quarantined events",
-        "A requeued event leads to one entry in the ledger",
-        "attempts never decreases"
-      ],
-      "tests": [
-        "QuarantineIT",
-        "EventReaderTest",
-        "PaymentStorageIT"
+        {
+          "step": "A different amount or currency, unreadable JSON and a decimal amount are quarantined without retries and without an entry",
+          "proof": [
+            "QuarantineIT#an_event_that_retrying_cannot_repair_is_quarantined_at_once",
+            "EventReaderTest#what_is_unclear_is_never_guessed"
+          ]
+        },
+        {
+          "step": "Events that use up their attempts are quarantined",
+          "proof": [
+            "QuarantineIT#an_event_whose_payment_never_appears_is_quarantined_after_ten_attempts",
+            "EventProcessingIT#an_event_that_kills_every_worker_is_quarantined_with_its_amount"
+          ]
+        },
+        {
+          "step": "The operator list shows quarantined events and the total reported amount per currency",
+          "proof": [
+            "QuarantineIT#the_list_shows_what_is_quarantined_and_how_much_money_is_not_in_the_ledger"
+          ]
+        },
+        {
+          "step": "Requeue needs a reason, writes an audit row in the same transaction, and works only on quarantined events",
+          "proof": [
+            "QuarantineIT#a_requeue_needs_a_reason",
+            "QuarantineIT#a_requeue_and_its_audit_row_are_one_transaction",
+            "QuarantineIT#only_quarantined_events_can_be_requeued",
+            "QuarantineIT#two_requeues_at_once_count_as_one"
+          ]
+        },
+        {
+          "step": "A requeued event leads to one entry in the ledger",
+          "proof": [
+            "QuarantineIT#a_requeued_event_is_captured_once_and_the_reason_is_recorded"
+          ]
+        },
+        {
+          "step": "attempts never decreases",
+          "proof": [
+            "QuarantineIT#a_requeued_event_is_captured_once_and_the_reason_is_recorded",
+            "QuarantineIT#a_late_failure_from_before_the_requeue_has_no_effect"
+          ]
+        },
+        {
+          "step": "The total counts each captured amount once and leaves out what is in the ledger",
+          "proof": [
+            "QuarantineIT#different_payments_without_a_readable_id_are_not_mistaken_for_one",
+            "QuarantineIT#the_same_payment_id_at_two_providers_is_money_twice",
+            "QuarantineIT#two_captures_of_one_payment_at_different_times_are_money_twice",
+            "QuarantineIT#money_that_was_posted_after_all_is_no_longer_counted",
+            "QuarantineIT#a_second_capture_is_counted_although_the_first_one_is_in_the_ledger",
+            "QuarantineIT#the_sum_may_be_larger_than_64_bits"
+          ]
+        },
+        {
+          "step": "An event of a type we do not support is quarantined if it carries an amount",
+          "proof": [
+            "QuarantineIT#an_event_type_we_cannot_book_is_quarantined_if_it_carries_money"
+          ]
+        },
+        {
+          "step": "Every quarantined event can be reached, also after the first hundred",
+          "proof": [
+            "QuarantineIT#the_list_shows_the_oldest_hundred_and_the_rest_on_request"
+          ]
+        }
       ],
       "passes": true
     },
@@ -161,17 +413,45 @@
         "LF-005"
       ],
       "acceptance": [
-        "The notification is sent outside any database transaction",
-        "The signature can be verified by an independent implementation",
-        "Status 500, a timeout, a redirect or a lost reply leads to another delivery with the same id",
-        "After 15 attempts the event is DEAD, visible, and can be requeued with a reason",
-        "The payload carries the payment version after the capture"
-      ],
-      "tests": [
-        "OutboxRelayIT",
-        "MerchantPropertiesTest",
-        "WebhookSecretTest",
-        "SimulatorIT"
+        {
+          "step": "The notification is sent outside any database transaction",
+          "proof": [
+            "OutboxRelayIT#no_transaction_is_open_while_the_merchant_is_called"
+          ]
+        },
+        {
+          "step": "The signature can be verified by an independent implementation",
+          "proof": [
+            "OutboxRelayIT#the_merchant_receives_a_signed_notification",
+            "SimulatorIT#a_difficult_provider_and_a_difficult_merchant_end_in_one_capture"
+          ]
+        },
+        {
+          "step": "Status 500, a timeout, a redirect or a lost reply leads to another delivery with the same id",
+          "proof": [
+            "OutboxRelayIT#without_a_clear_yes_the_same_notification_is_sent_again"
+          ]
+        },
+        {
+          "step": "After 15 attempts the event is DEAD, visible, and can be requeued with a reason",
+          "proof": [
+            "OutboxRelayIT#after_fifteen_attempts_the_event_is_dead_visible_and_can_be_requeued",
+            "OutboxRelayIT#a_requeue_needs_a_reason"
+          ]
+        },
+        {
+          "step": "The payload carries the payment version after the capture",
+          "proof": [
+            "EventProcessingIT#a_capture_changes_payment_ledger_and_outbox_in_one_transaction"
+          ]
+        },
+        {
+          "step": "A delivery counts even if it is reported late",
+          "proof": [
+            "OutboxRelayIT#a_late_failure_cannot_touch_a_newer_claim_but_a_late_success_counts",
+            "OutboxRelayIT#a_success_is_recorded_even_after_the_event_was_given_up"
+          ]
+        }
       ],
       "passes": true
     },
@@ -185,12 +465,25 @@
         "LF-007"
       ],
       "acceptance": [
-        "The packaged application is killed while its processing transaction is open",
-        "Right after the kill there is no captured payment, no entry and no outbox event, and the attempt is counted",
-        "After a restart there is one captured payment and one entry, and the merchant receives the notification"
-      ],
-      "tests": [
-        "CrashRecoveryIT"
+        {
+          "step": "The packaged application is killed while its processing transaction is open",
+          "proof": [
+            "CrashRecoveryIT#killed_inside_the_processing_transaction_nothing_is_lost_or_doubled"
+          ]
+        },
+        {
+          "step": "Right after the kill there is no captured payment, no entry and no outbox event, and the attempt is counted",
+          "proof": [
+            "CrashRecoveryIT#killed_inside_the_processing_transaction_nothing_is_lost_or_doubled"
+          ]
+        },
+        {
+          "step": "After a restart there is one captured payment and one entry, and the merchant receives the notification",
+          "proof": [
+            "CrashRecoveryIT#killed_inside_the_processing_transaction_nothing_is_lost_or_doubled",
+            "CrashRecoveryIT#killed_after_sending_the_notification_is_sent_again_with_the_same_id"
+          ]
+        }
       ],
       "passes": true
     },
@@ -203,13 +496,29 @@
         "LF-007"
       ],
       "acceptance": [
-        "One correlation id is on the inbox row, the journal entry, the outbox event and the log lines",
-        "Metrics show accepted and rejected webhooks, the age of the oldest waiting row, and quarantined and dead rows",
-        "Logs contain no payloads, signatures or secrets"
-      ],
-      "tests": [
-        "ObservabilityIT",
-        "EventProcessingIT"
+        {
+          "step": "One correlation id is on the inbox row, the journal entry, the outbox event and the log lines",
+          "proof": [
+            "EventProcessingIT#a_capture_changes_payment_ledger_and_outbox_in_one_transaction",
+            "ObservabilityIT#one_correlation_id_links_the_logs_and_they_contain_nothing_secret"
+          ]
+        },
+        {
+          "step": "Metrics show accepted and rejected webhooks, the age of the oldest waiting row, and quarantined and dead rows",
+          "proof": [
+            "ObservabilityIT#webhooks_are_counted_by_result",
+            "ObservabilityIT#every_result_is_known_from_the_start",
+            "ObservabilityIT#the_age_is_that_of_the_oldest_row_that_is_still_waiting",
+            "ObservabilityIT#rows_that_need_a_person_are_counted"
+          ]
+        },
+        {
+          "step": "Logs contain no payloads, signatures or secrets",
+          "proof": [
+            "ObservabilityIT#one_correlation_id_links_the_logs_and_they_contain_nothing_secret",
+            "ObservabilityIT#failures_do_not_write_amounts_or_secrets_to_the_log"
+          ]
+        }
       ],
       "passes": true
     },
@@ -223,12 +532,24 @@
         "LF-007"
       ],
       "acceptance": [
-        "It sends duplicate, reordered, tampered and stale webhooks",
-        "It receives notifications, verifies their signatures and reports duplicates",
-        "The demo in docs/operations/local-development.md ends with one captured payment, one entry and one notification"
-      ],
-      "tests": [
-        "SimulatorIT"
+        {
+          "step": "It sends duplicate, reordered, tampered and stale webhooks",
+          "proof": [
+            "SimulatorIT#a_difficult_provider_and_a_difficult_merchant_end_in_one_capture"
+          ]
+        },
+        {
+          "step": "It receives notifications, verifies their signatures and reports duplicates",
+          "proof": [
+            "SimulatorIT#the_simulated_merchant_recognises_forgeries_and_repetitions"
+          ]
+        },
+        {
+          "step": "The demo in docs/operations/local-development.md ends with one captured payment, one entry and one notification",
+          "proof": [
+            "manual: 2026-12-17, ./scripts/demo.sh in a throwaway copy, on a new database and after upgrading one with existing payments; OK both times"
+          ]
+        }
       ],
       "passes": true
     },
@@ -241,11 +562,19 @@
         "LF-002"
       ],
       "acceptance": [
-        "A reversal mirrors the original lines and refers to the original entry",
-        "An entry can be reversed at most once",
-        "A corrected entry for the same business fact can be posted, and the history shows all three entries"
+        {
+          "step": "A reversal mirrors the original lines and refers to the original entry",
+          "proof": []
+        },
+        {
+          "step": "An entry can be reversed at most once",
+          "proof": []
+        },
+        {
+          "step": "A corrected entry for the same business fact can be posted, and the history shows all three entries",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -258,11 +587,19 @@
         "LF-011"
       ],
       "acceptance": [
-        "A quarantined capture with a readable amount has a suspense entry",
-        "Resolving it moves the amount from suspense to the right account",
-        "Must be finished before provider settlement"
+        {
+          "step": "A quarantined capture with a readable amount has a suspense entry",
+          "proof": []
+        },
+        {
+          "step": "Resolving it moves the amount from suspense to the right account",
+          "proof": []
+        },
+        {
+          "step": "Must be finished before provider settlement",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -274,9 +611,11 @@
         "LF-003"
       ],
       "acceptance": [
-        "An order with items from several sellers has one expected payment for its total"
+        {
+          "step": "An order with items from several sellers has one expected payment for its total",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -289,11 +628,19 @@
         "LF-013"
       ],
       "acceptance": [
-        "The worked example in docs/domain/accounting-model.md is reproduced to the satang",
-        "The seller receives the rounding remainder, and no amount is lost for any input",
-        "Rates come from configuration and have a start date"
+        {
+          "step": "The worked example in docs/domain/accounting-model.md is reproduced to the satang",
+          "proof": []
+        },
+        {
+          "step": "The seller receives the rounding remainder, and no amount is lost for any input",
+          "proof": []
+        },
+        {
+          "step": "Rates come from configuration and have a start date",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -306,10 +653,15 @@
         "LF-013"
       ],
       "acceptance": [
-        "A refund moves held funds back without touching commission or VAT",
-        "The total refunded never exceeds the amount captured, also with refunds at the same time"
+        {
+          "step": "A refund moves held funds back without touching commission or VAT",
+          "proof": []
+        },
+        {
+          "step": "The total refunded never exceeds the amount captured, also with refunds at the same time",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -322,10 +674,15 @@
         "LF-014"
       ],
       "acceptance": [
-        "Importing the same report twice changes nothing",
-        "Fees are posted as reported, not as calculated"
+        {
+          "step": "Importing the same report twice changes nothing",
+          "proof": []
+        },
+        {
+          "step": "Fees are posted as reported, not as calculated",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -337,10 +694,15 @@
         "LF-016"
       ],
       "acceptance": [
-        "Missing, extra and unequal items are separate categories",
-        "A difference is resolved by an operator with a reason, never automatically"
+        {
+          "step": "Missing, extra and unequal items are separate categories",
+          "proof": []
+        },
+        {
+          "step": "A difference is resolved by an operator with a reason, never automatically",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -353,11 +715,19 @@
         "LF-017"
       ],
       "acceptance": [
-        "A payout never exceeds the seller's available balance, also with payouts at the same time",
-        "A timeout leads to a status check with the provider, never to a blind retry",
-        "A payout needs approval by a person other than the one who requested it"
+        {
+          "step": "A payout never exceeds the seller's available balance, also with payouts at the same time",
+          "proof": []
+        },
+        {
+          "step": "A timeout leads to a status check with the provider, never to a blind retry",
+          "proof": []
+        },
+        {
+          "step": "A payout needs approval by a person other than the one who requested it",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -369,10 +739,15 @@
         "LF-013"
       ],
       "acceptance": [
-        "A seller can never read another seller's data, proven for every endpoint",
-        "Requesting and approving a payout are different permissions"
+        {
+          "step": "A seller can never read another seller's data, proven for every endpoint",
+          "proof": []
+        },
+        {
+          "step": "Requesting and approving a payout are different permissions",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -384,9 +759,11 @@
         "LF-019"
       ],
       "acceptance": [
-        "Repeated failed logins are slowed down without locking out a correct login elsewhere"
+        {
+          "step": "Repeated failed logins are slowed down without locking out a correct login elsewhere",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -399,10 +776,15 @@
         "LF-009"
       ],
       "acceptance": [
-        "A k6 script, the hardware, the data volume and the raw results are in the repository",
-        "The main bottleneck is named, with evidence"
+        {
+          "step": "A k6 script, the hardware, the data volume and the raw results are in the repository",
+          "proof": []
+        },
+        {
+          "step": "The main bottleneck is named, with evidence",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -414,9 +796,11 @@
         "LF-006"
       ],
       "acceptance": [
-        "A change to an endpoint without a change to the description fails the build"
+        {
+          "step": "A change to an endpoint without a change to the description fails the build",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -429,9 +813,11 @@
         "LF-019"
       ],
       "acceptance": [
-        "An operator can find, understand and requeue a quarantined event without the command line"
+        {
+          "step": "An operator can find, understand and requeue a quarantined event without the command line",
+          "proof": []
+        }
       ],
-      "tests": [],
       "passes": false
     },
     {
@@ -444,11 +830,43 @@
         "LF-019"
       ],
       "acceptance": [
-        "It can read only through narrow, audited queries and can change nothing",
-        "Each statement refers to the record it is based on",
-        "It cannot approve payouts, issue refunds or post entries"
+        {
+          "step": "It can read only through narrow, audited queries and can change nothing",
+          "proof": []
+        },
+        {
+          "step": "Each statement refers to the record it is based on",
+          "proof": []
+        },
+        {
+          "step": "It cannot approve payouts, issue refunds or post entries",
+          "proof": []
+        }
       ],
-      "tests": [],
+      "passes": false
+    },
+    {
+      "id": "LF-025",
+      "category": "operations",
+      "priority": 2,
+      "description": "An operator can close a quarantined event that will never be processed, with a reason.",
+      "dependencies": [
+        "LF-006"
+      ],
+      "acceptance": [
+        {
+          "step": "Closing needs a reason and writes an audit row in the same transaction",
+          "proof": []
+        },
+        {
+          "step": "A closed event leaves the list and the total, and stays stored",
+          "proof": []
+        },
+        {
+          "step": "Closing an event that carries captured money asks for an explicit confirmation of its amount",
+          "proof": []
+        }
+      ],
       "passes": false
     }
   ]

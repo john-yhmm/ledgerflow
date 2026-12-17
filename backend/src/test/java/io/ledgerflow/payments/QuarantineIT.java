@@ -2,14 +2,24 @@ package io.ledgerflow.payments;
 
 import static io.ledgerflow.testing.SimpayWebhook.authorized;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 
 import io.ledgerflow.testing.DatabaseTest;
+import io.ledgerflow.testing.LockWaits;
+import io.ledgerflow.testing.SimpayWebhook;
+import io.ledgerflow.testing.TestDatabase;
+import io.ledgerflow.testing.TestDatabase.Role;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -40,7 +50,8 @@ class QuarantineIT extends DatabaseTest {
                 "100000     | 100000.99   | AMOUNT_INVALID",
                 "{\"type\"  | {{\"type\"  | UNREADABLE",
                 "pay_1      | \\u0000     | PAYMENT_ID_INVALID",
-                "2026       | 2926        | TIME_IN_FUTURE"
+                "2026       | 2926        | TIME_IN_FUTURE",
+                "2026       | 1970        | TIME_BEFORE_BOOKS"
             })
     void an_event_that_retrying_cannot_repair_is_quarantined_at_once(String good, String bad, String reason) {
         registerPayment("pay_1", 100_000);
@@ -85,7 +96,7 @@ class QuarantineIT extends DatabaseTest {
     }
 
     @Test
-    void the_list_shows_what_is_quarantined_and_how_much_money_it_is_about() {
+    void the_list_shows_what_is_quarantined_and_how_much_money_is_not_in_the_ledger() {
         registerPayment("pay_1", 100_000);
         registerPayment("pay_2", 5_000);
         deliver("msg_1", captured("pay_1", 100_001));
@@ -100,38 +111,156 @@ class QuarantineIT extends DatabaseTest {
 
         list().expectStatus().isOk().expectBody().json("""
                         {"count": 6,
-                         "reportedCaptures": [{"currency": "THB", "amountMinor": 107001},
-                                              {"currency": "USD", "amountMinor": 5000}],
-                         "withoutReadableAmount": 2,
+                         "capturesNotInLedger": [{"currency": "THB", "amountMinor": 107001},
+                                                 {"currency": "USD", "amountMinor": 5000}],
+                         "unclear": 2,
                          "events": [
                            {"provider": "simpay", "webhookId": "msg_1", "reasonCode": "AMOUNT_MISMATCH",
                             "eventType": "payment.captured", "providerPaymentId": "pay_1",
-                            "reportedAmountMinor": 100001, "reportedCurrency": "THB", "attempts": 1},
+                            "reportedAmountMinor": 100001, "reportedCurrency": "THB", "attempts": 1,
+                            "occurredAt": "2026-12-01T03:00:00Z", "paymentStatus": "PENDING"},
                            {"webhookId": "msg_2"}, {"webhookId": "msg_3"}, {"webhookId": "msg_4"},
                            {"webhookId": "msg_5", "reasonCode": "AMOUNT_INVALID", "reportedAmountMinor": null},
-                           {"webhookId": "msg_6", "reasonCode": "UNREADABLE", "eventType": null}]}""");
+                           {"webhookId": "msg_6", "reasonCode": "UNREADABLE", "eventType": null,
+                            "paymentStatus": null}]}""");
     }
 
     @Test
-    void the_list_is_limited_but_the_total_is_not() {
-        IntStream.rangeClosed(1, 101)
-                .forEach(number -> database.sql("""
+    void different_payments_without_a_readable_id_are_not_mistaken_for_one() {
+        deliver("msg_1", captured("pay.1", 50_000));
+        deliver("msg_2", captured("pay.2", 50_000));
+        while (worker.processNext()) {}
+
+        expectNotInLedger("100000");
+    }
+
+    @Test
+    void the_same_payment_id_at_two_providers_is_money_twice() {
+        deliver("msg_1", captured("pay_1", 100_000).replace("THB", "USD"));
+        deliver(
+                "otherpay",
+                SimpayWebhook.signed(
+                        "msg_1",
+                        Instant.now().getEpochSecond(),
+                        captured("pay_1", 100_000).replace("THB", "USD").getBytes(UTF_8),
+                        SimpayWebhook.OTHERPAY_SECRET));
+        // Nobody registers these payments.
+        for (var attempt = 1; attempt <= 10; attempt++) {
+            while (worker.processNext()) {}
+            makeEventsDue();
+        }
+
+        expectNotInLedger("200000");
+    }
+
+    @Test
+    void two_captures_of_one_payment_at_different_times_are_money_twice() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 50_000));
+        deliver("msg_2", captured("pay_1", 50_000).replace("T03:00", "T03:05"));
+        while (worker.processNext()) {}
+
+        expectNotInLedger("100000");
+    }
+
+    @Test
+    void money_that_was_posted_after_all_is_no_longer_counted() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000).replace("timestamp", "time"));
+        worker.processNext();
+        expectNotInLedger("100000");
+
+        // The provider sends it again, this time complete.
+        deliver("msg_2", captured("pay_1", 100_000));
+        worker.processNext();
+
+        expectCaptures(100_000);
+        list().expectBody()
+                .jsonPath("$.count")
+                .isEqualTo(1)
+                .jsonPath("$.events[0].paymentStatus")
+                .isEqualTo("CAPTURED")
+                .jsonPath("$.capturesNotInLedger")
+                .isEmpty();
+    }
+
+    @Test
+    void a_second_capture_is_counted_although_the_first_one_is_in_the_ledger() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        deliver("msg_2", captured("pay_1", 100_000).replace("T03:00", "T03:07"));
+        while (worker.processNext()) {}
+
+        expectCaptures(100_000);
+        expectNotInLedger("100000");
+    }
+
+    @Test
+    void an_event_type_we_cannot_book_is_quarantined_if_it_carries_money() {
+        deliver("msg_1", captured("pay_1", 100_000).replace("captured", "refunded"));
+        worker.processNext();
+
+        // Its direction is unknown, so it is pointed out and not added to the captures.
+        list().expectBody().json("""
+                        {"count": 1, "capturesNotInLedger": [], "unclear": 1,
+                         "events": [{"reasonCode": "TYPE_NOT_SUPPORTED", "eventType": "payment.refunded",
+                                     "reportedAmountMinor": 100000}]}""");
+    }
+
+    @Test
+    void an_amount_in_an_event_that_is_not_a_capture_is_not_counted() {
+        deliver(
+                "msg_1",
+                authorized("pay_1")
+                        .replace("\"pay_1\"", "\"pay_1\", \"amountMinor\": 100000, \"currency\": \"THB\"")
+                        .replace("timestamp", "time"));
+        worker.processNext();
+
+        list().expectBody()
+                .json(
+                        "{\"count\": 1, \"capturesNotInLedger\": [], \"unclear\": 0, \"events\": [{\"reasonCode\": \"TIME_INVALID\"}]}");
+    }
+
+    /** One absurd number must not take away the view of everything else. */
+    @Test
+    void the_sum_may_be_larger_than_64_bits() {
+        deliver("msg_1", captured("pay.1", Long.MAX_VALUE));
+        deliver("msg_2", captured("pay.2", 100_000));
+        while (worker.processNext()) {}
+
+        expectNotInLedger("9223372036854875807");
+    }
+
+    @Test
+    void the_list_shows_the_oldest_hundred_and_the_rest_on_request() {
+        IntStream.rangeClosed(1, 101).forEach(number -> asSuperuser("""
                         INSERT INTO payments.provider_event
-                            (id, provider, webhook_id, body, sent_at, signature, key_id, correlation_id)
-                        VALUES (gen_random_uuid(), 'simpay', ?, '', now(), 'v1,x', 'x', gen_random_uuid())""").param("msg_" + number).update());
-        database.sql("""
-                        UPDATE payments.provider_event
-                        SET status = 'QUARANTINED', reason_code = 'AMOUNT_MISMATCH', finished_at = now(),
-                            event_type = 'payment.captured', provider_payment_id = webhook_id,
-                            reported_amount_minor = 1, reported_currency = 'THB'""").update();
+                            (id, provider, webhook_id, body, sent_at, signature, key_id, correlation_id, received_at,
+                             status, reason_code, finished_at)
+                        VALUES (gen_random_uuid(), 'simpay', 'msg_%1$d', '', now(), 'v1,x', 'x', gen_random_uuid(),
+                                now() - interval '%1$d minutes', 'QUARANTINED', 'UNREADABLE', now())""".formatted(number)));
 
         list().expectBody()
                 .jsonPath("$.count")
                 .isEqualTo(101)
+                .jsonPath("$.unclear")
+                .isEqualTo(101)
                 .jsonPath("$.events.length()")
                 .isEqualTo(100)
-                .jsonPath("$.reportedCaptures[0].amountMinor")
-                .isEqualTo(101);
+                .jsonPath("$.events[0].webhookId")
+                .isEqualTo("msg_101")
+                .jsonPath("$.events[99].webhookId")
+                .isEqualTo("msg_2");
+        list("&offset=100")
+                .expectBody()
+                .jsonPath("$.count")
+                .isEqualTo(101)
+                .jsonPath("$.events.length()")
+                .isEqualTo(1)
+                .jsonPath("$.events[0].webhookId")
+                .isEqualTo("msg_1");
+        list("&offset=-1").expectStatus().isBadRequest();
+        list("&offset=x").expectStatus().isBadRequest();
     }
 
     @Test
@@ -140,7 +269,7 @@ class QuarantineIT extends DatabaseTest {
                 .isOk()
                 .expectBody()
                 .json(
-                        "{\"count\": 0, \"reportedCaptures\": [], \"withoutReadableAmount\": 0, \"events\": []}",
+                        "{\"count\": 0, \"capturesNotInLedger\": [], \"unclear\": 0, \"events\": []}",
                         JsonCompareMode.STRICT);
     }
 
@@ -161,9 +290,10 @@ class QuarantineIT extends DatabaseTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("PROCESSED 11 of 20");
-        assertThat(database.sql("""
-                                SELECT operator, subject_id, reason FROM audit.operator_action
-                                WHERE action = 'PROVIDER_EVENT_REQUEUED'""").query().singleRow())
+        assertThat(asSuperuser("""
+                        SELECT operator, subject_id, reason FROM audit.operator_action
+                        WHERE action = 'PROVIDER_EVENT_REQUEUED'"""))
+                .singleElement(InstanceOfAssertFactories.map(String.class, Object.class))
                 .containsEntry("operator", "operator")
                 .containsEntry("subject_id", eventId())
                 .containsEntry("reason", "payment was registered late");
@@ -228,21 +358,38 @@ class QuarantineIT extends DatabaseTest {
     }
 
     @Test
-    void two_requeues_at_once_count_as_one() {
+    void two_requeues_at_once_count_as_one() throws SQLException {
         quarantineOne();
         var id = eventId();
 
-        var answers = Stream.of("first", "second")
-                .map(reason -> CompletableFuture.supplyAsync(() -> requeue(id, "{\"reason\": \"" + reason + "\"}")
-                        .returnResult()
-                        .getStatus()
-                        .value()))
-                .toList()
-                .stream()
-                .map(CompletableFuture::join);
+        List<CompletableFuture<Integer>> answers;
+        try (var blocker = TestDatabase.connect(Role.SUPERUSER)) { // only holds a lock
+            blocker.setAutoCommit(false);
+            blocker.createStatement().execute("SELECT * FROM payments.provider_event FOR UPDATE");
+            answers = Stream.of("first", "second")
+                    .map(reason -> CompletableFuture.supplyAsync(() -> requeue(id, "{\"reason\": \"" + reason + "\"}")
+                            .returnResult()
+                            .getStatus()
+                            .value()))
+                    .toList();
+            LockWaits.awaitBlockedSessions(2);
+            blocker.rollback();
+        }
 
-        assertThat(answers).containsExactlyInAnyOrder(204, 409);
+        assertThat(answers.stream().map(CompletableFuture::join)).containsExactlyInAnyOrder(204, 409);
         assertThat(auditedRequeues()).isEqualTo(1);
+    }
+
+    @Test
+    void a_requeue_and_its_audit_row_are_one_transaction() {
+        quarantineOne();
+
+        requeue(eventId(), "{\"reason\": \"try again\"}").expectStatus().isNoContent();
+
+        assertThat(
+                        asSuperuser(
+                                "SELECT xmin::text FROM payments.provider_event UNION SELECT xmin::text FROM audit.operator_action"))
+                .hasSize(1);
     }
 
     @Test
@@ -267,10 +414,17 @@ class QuarantineIT extends DatabaseTest {
     }
 
     private void useUpAllAttempts() {
-        for (var attempt = 1; attempt <= 10; attempt++) {
+        for (var wait : new int[] {5, 10, 20, 40, 80, 160, 320, 600, 600}) {
             assertThat(worker.processNext()).isTrue();
+            assertThat(database.sql(
+                                    "SELECT extract(epoch FROM next_attempt_at - now())::int FROM payments.provider_event")
+                            .query(Integer.class)
+                            .single())
+                    .as("seconds until the next attempt")
+                    .isCloseTo(wait, within(2));
             makeEventsDue();
         }
+        assertThat(worker.processNext()).as("the tenth attempt").isTrue();
         assertThat(worker.processNext()).isFalse();
     }
 
@@ -286,14 +440,29 @@ class QuarantineIT extends DatabaseTest {
     }
 
     private long auditedRequeues() {
-        return database.sql("SELECT count(*) FROM audit.operator_action WHERE action = 'PROVIDER_EVENT_REQUEUED'")
-                .query(Long.class)
-                .single();
+        return (Long) asSuperuser(
+                        "SELECT count(*) AS rows FROM audit.operator_action WHERE action = 'PROVIDER_EVENT_REQUEUED'")
+                .getFirst()
+                .get("rows");
+    }
+
+    private void expectNotInLedger(String amount) {
+        list().expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.capturesNotInLedger.length()")
+                .isEqualTo(1)
+                .jsonPath("$.capturesNotInLedger[0].amountMinor")
+                .value(Number.class, sum -> assertThat(sum).hasToString(amount));
     }
 
     private ResponseSpec list() {
+        return list("");
+    }
+
+    private ResponseSpec list(String more) {
         return http.get()
-                .uri("/api/v1/provider-events?status=QUARANTINED")
+                .uri("/api/v1/provider-events?status=QUARANTINED" + more)
                 .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
                 .exchange();
     }

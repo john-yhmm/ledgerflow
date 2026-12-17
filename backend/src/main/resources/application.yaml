@@ -8,10 +8,14 @@ spring:
     password: ${LEDGERFLOW_APP_PASSWORD}
     hikari:
       maximum-pool-size: 10
-      # A webhook must get its 503 quickly when the database is busy, so that the provider can retry.
+      # When all connections are in use, a webhook gets its 503 after two seconds, so that the provider can retry.
       connection-timeout: 2000
       data-source-properties:
         ApplicationName: ledgerflow
+        # PostgreSQL ends a transaction after 15 seconds. If that message never arrives because the connection was lost
+        # without notice, the driver would wait forever, and with it the only thread that sends notifications.
+        socketTimeout: 20
+        tcpKeepAlive: true
         # Otherwise PostgreSQL error details, which can contain row values, end up in exceptions and logs.
         logServerErrorDetail: false
   jpa:
@@ -28,6 +32,10 @@ spring:
       allow-coercion-of-scalars: false
     read:
       strict-duplicate-detection: true
+  servlet:
+    # Otherwise an upload of any sender is written to disk before our own checks see the request.
+    multipart:
+      enabled: false
   task:
     scheduling:
       # Two threads for the inbox, one for the outbox.
@@ -35,6 +43,7 @@ spring:
         size: 3
       shutdown:
         await-termination: true
+        # A run ends after 5 seconds at the latest, plus one call to the merchant.
         await-termination-period: 20s
 
 server:

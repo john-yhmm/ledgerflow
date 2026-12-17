@@ -18,6 +18,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -112,6 +113,25 @@ class JournalConstraintsIT extends DatabaseTest {
         assertThat(Rejection.of(() ->
                         commit(Role.APP, journal -> journal.line(journal.entry(100_000), 1, "9999", "D", 100_000))))
                 .isEqualTo(new Rejection(FOREIGN_KEY_VIOLATION, "journal_line_account_code_fkey"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "2025-12-31T23:59:59+07:00, 2025-12-31, journal_entry_within_books",
+        "1970-01-01T00:00:00Z,      1970-01-01, journal_entry_within_books",
+        "2026-12-02T00:00:00+07:00, 2026-12-01, journal_entry_not_backdated"
+    })
+    void the_date_is_inside_the_books_and_not_before_the_event(String effectiveAt, String date, String constraint) {
+        assertThat(Rejection.of(() -> commit(Role.APP, journal -> journal.entry(effectiveAt, date))))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, constraint));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2026-01-01T00:00:00+07:00, 2026-01-01", "2026-12-01T10:00:00+07:00, 2026-12-05"})
+    void the_first_day_and_a_later_day_are_possible(String effectiveAt, String date) {
+        // Reaches the balance check, so the dates themselves were accepted.
+        assertThat(Rejection.of(() -> commit(Role.APP, journal -> journal.entry(effectiveAt, date))))
+                .isEqualTo(UNBALANCED);
     }
 
     @Test

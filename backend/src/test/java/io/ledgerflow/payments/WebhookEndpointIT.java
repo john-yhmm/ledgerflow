@@ -1,6 +1,7 @@
 package io.ledgerflow.payments;
 
 import static io.ledgerflow.testing.Rejection.INSUFFICIENT_PRIVILEGE;
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED;
@@ -13,6 +14,10 @@ import io.ledgerflow.testing.Rejection;
 import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -21,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,6 +38,9 @@ class WebhookEndpointIT extends DatabaseTest {
 
     @Autowired
     JdbcClient database;
+
+    @LocalServerPort
+    int port;
 
     @Test
     void a_valid_webhook_is_stored_byte_for_byte_and_acknowledged() {
@@ -202,6 +211,40 @@ class WebhookEndpointIT extends DatabaseTest {
                 .isEqualTo("WEBHOOK_TOO_LARGE");
 
         assertThat(storedEvents()).isZero();
+    }
+
+    /** A sender without a signature must not be able to fill our memory. */
+    @Test
+    void a_huge_body_is_refused_without_reading_it() throws Exception {
+        try (var connection = new Socket(InetAddress.getLoopbackAddress(), port)) {
+            connection.setSoTimeout(5_000);
+            var request = connection.getOutputStream();
+            request.write("""
+                    POST /webhooks/simpay HTTP/1.1\r
+                    Host: localhost\r
+                    Content-Type: application/json\r
+                    Content-Length: 1000000000\r
+                    \r
+                    """.getBytes(US_ASCII));
+            request.write(new byte[LIMIT + 1]);
+            request.flush();
+
+            // The other 999,934,463 announced bytes never come, so only a reader that stops early can answer.
+            var answer = new BufferedReader(new InputStreamReader(connection.getInputStream(), US_ASCII)).readLine();
+            assertThat(answer).startsWith("HTTP/1.1 413");
+        }
+    }
+
+    /** Spring would otherwise write an upload to disk before the content type is looked at. */
+    @Test
+    void an_upload_is_refused_for_its_type_and_not_read() {
+        var upload = "--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n%s\r\n--b--\r\n"
+                .formatted("x".repeat(2_000_000));
+
+        // With uploads switched on, the answer is 413, which shows that the body was read and stored first.
+        send("simpay", SimpayWebhook.of("msg_1", upload), MediaType.parseMediaType("multipart/form-data; boundary=b"))
+                .expectStatus()
+                .isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
     }
 
     @Test

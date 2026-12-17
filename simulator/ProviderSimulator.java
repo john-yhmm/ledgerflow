@@ -34,6 +34,8 @@ public final class ProviderSimulator {
               send captured PAYMENT_ID AMOUNT_IN_SATANG [options]
                 --id=ID          webhook id; default: a new one
                 --times=N        send the same webhook N times at once
+                --at=TIME        when the event happened, such as 2026-12-01T10:00:00+07:00; default: now.
+                                 Two captures of a payment at different times count as two charges.
                 --currency=CODE  default THB
                 --age=SECONDS    pretend it was sent that long ago
                 --tamper         change the amount after signing
@@ -77,7 +79,7 @@ public final class ProviderSimulator {
                 : "";
         var body = """
                 {"type": "payment.%s", "timestamp": "%s", "data": {"paymentId": "%s"%s}}"""
-                .formatted(type, Instant.now(), payment, amount);
+                .formatted(type, options.getOrDefault("at", Instant.now().toString()), payment, amount);
 
         var id = options.getOrDefault("id", "msg_" + UUID.randomUUID());
         var timestamp = Instant.now().getEpochSecond() - Long.parseLong(options.getOrDefault("age", "0"));

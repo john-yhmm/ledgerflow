@@ -54,11 +54,14 @@ class OutboxQueue {
                         RETURNING id, attempts, attempt_limit, payload, correlation_id""").param(CLAIM.toSeconds()).query(Claim.class).optional();
     }
 
-    /** Does not ask which attempt it was: whoever delivered it, the merchant has it. */
+    /**
+     * Does not ask which attempt it was, or whether another one gave up in the meantime: the merchant has the
+     * notification.
+     */
     void markPublished(Claim claim) {
         database.sql("""
                         UPDATE messaging.outbox_event SET status = 'PUBLISHED', finished_at = now()
-                        WHERE id = ? AND status = 'PENDING'""").param(claim.id()).update();
+                        WHERE id = ? AND status IN ('PENDING', 'DEAD')""").param(claim.id()).update();
     }
 
     /**
@@ -111,11 +114,14 @@ class OutboxQueue {
                 .single();
     }
 
-    /** The oldest ones, at most 100. */
-    List<DeadEvent> dead() {
+    /** At most 100, the oldest first. */
+    List<DeadEvent> dead(int offset) {
         return database.sql("""
                         SELECT id, type, subject_id, attempts, last_error, created_at
                         FROM messaging.outbox_event WHERE status = 'DEAD'
-                        ORDER BY created_at, id LIMIT ?""").param(LONGEST_LIST).query(DeadEvent.class).list();
+                        ORDER BY created_at, id LIMIT ? OFFSET ?""")
+                .params(LONGEST_LIST, offset)
+                .query(DeadEvent.class)
+                .list();
     }
 }

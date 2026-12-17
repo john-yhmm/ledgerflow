@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.ledgerflow.testing.DatabaseTest;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 
 class ApplicationSecurityIT extends DatabaseTest {
@@ -58,6 +59,12 @@ class ApplicationSecurityIT extends DatabaseTest {
                 .exchange()
                 .expectStatus()
                 .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    /** There is no TLS and no rate limit, so the application must not be reachable from other machines. */
+    @Test
+    void the_application_listens_on_this_machine_only(@Value("${server.address}") String address) {
+        assertThat(address).isEqualTo("127.0.0.1");
     }
 
     @Test

@@ -58,25 +58,26 @@ class EventProcessor {
                 // Now and not at commit: the outbox event carries the new version.
                 payments.saveAndFlush(payment);
                 if (payment.status() == PaymentStatus.CAPTURED) {
-                    recordCapture(claim, event, payment);
+                    recordCapture(claim, payment);
                 }
                 inbox.markProcessed(claim, event.facts());
             }
             case UNCHANGED -> inbox.ignore(claim, event.facts(), reasonToIgnore(event, payment));
-            case CONTRADICTION -> inbox.quarantine(claim, event.facts(), Reason.AMOUNT_MISMATCH, null);
+            case WRONG_AMOUNT -> inbox.quarantine(claim, event.facts(), Reason.AMOUNT_MISMATCH, null);
+            case SECOND_CAPTURE -> inbox.quarantine(claim, event.facts(), Reason.SECOND_CAPTURE, null);
         }
         return Result.DONE;
     }
 
     /** CAPTURED is the highest rank, so a payment gets here once. */
-    private void recordCapture(Claim claim, Understood event, Payment payment) {
-        ledger.postPaymentCapture(
-                new PaymentCapture(payment.id(), payment.expectedAmount(), event.occurredAt(), claim.correlationId()));
+    private void recordCapture(Claim claim, Payment payment) {
+        ledger.postPaymentCapture(new PaymentCapture(
+                payment.id(), payment.expectedAmount(), payment.capturedAt(), claim.correlationId()));
         outbox.announce(new CapturedPayment(
                 payment.id(),
                 payment.orderReference(),
                 payment.expectedAmount(),
-                event.occurredAt(),
+                payment.capturedAt(),
                 payment.version(),
                 claim.correlationId()));
     }

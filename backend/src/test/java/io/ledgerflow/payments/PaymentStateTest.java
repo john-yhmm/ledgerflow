@@ -1,8 +1,9 @@
 package io.ledgerflow.payments;
 
 import static io.ledgerflow.payments.Payment.Outcome.CHANGED;
-import static io.ledgerflow.payments.Payment.Outcome.CONTRADICTION;
+import static io.ledgerflow.payments.Payment.Outcome.SECOND_CAPTURE;
 import static io.ledgerflow.payments.Payment.Outcome.UNCHANGED;
+import static io.ledgerflow.payments.Payment.Outcome.WRONG_AMOUNT;
 import static io.ledgerflow.payments.PaymentStatus.AUTHORIZED;
 import static io.ledgerflow.payments.PaymentStatus.CAPTURED;
 import static io.ledgerflow.payments.PaymentStatus.FAILED;
@@ -14,6 +15,7 @@ import io.ledgerflow.payments.ProviderReport.Authorized;
 import io.ledgerflow.payments.ProviderReport.Captured;
 import io.ledgerflow.payments.ProviderReport.Failed;
 import io.ledgerflow.shared.Money;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Currency;
 import java.util.List;
@@ -28,11 +30,15 @@ class PaymentStateTest {
 
     private static final Money EXPECTED = Money.thb(100_000);
 
+    private static final Instant AT = Instant.parse("2026-12-01T03:00:00Z");
+
     private static final ProviderReport AUTHORIZED_REPORT = new Authorized();
     private static final ProviderReport FAILED_REPORT = new Failed();
-    private static final ProviderReport CAPTURED_REPORT = new Captured(EXPECTED);
-    private static final ProviderReport WRONG_AMOUNT = new Captured(Money.thb(100_001));
-    private static final ProviderReport WRONG_CURRENCY = new Captured(new Money(100_000, Currency.getInstance("USD")));
+    private static final ProviderReport CAPTURED_REPORT = new Captured(EXPECTED, AT);
+    private static final ProviderReport OTHER_AMOUNT = new Captured(Money.thb(100_001), AT);
+    private static final ProviderReport OTHER_CURRENCY =
+            new Captured(new Money(100_000, Currency.getInstance("USD")), AT);
+    private static final ProviderReport CAPTURED_AGAIN = new Captured(EXPECTED, AT.plusSeconds(420));
 
     @ParameterizedTest(name = "{0} + {1} = {2}, {3}")
     @MethodSource("stateTable")
@@ -48,26 +54,28 @@ class PaymentStateTest {
                 Arguments.of(PENDING, AUTHORIZED_REPORT, AUTHORIZED, CHANGED),
                 Arguments.of(PENDING, FAILED_REPORT, FAILED, CHANGED),
                 Arguments.of(PENDING, CAPTURED_REPORT, CAPTURED, CHANGED),
-                Arguments.of(PENDING, WRONG_AMOUNT, PENDING, CONTRADICTION),
-                Arguments.of(PENDING, WRONG_CURRENCY, PENDING, CONTRADICTION),
+                Arguments.of(PENDING, OTHER_AMOUNT, PENDING, WRONG_AMOUNT),
+                Arguments.of(PENDING, OTHER_CURRENCY, PENDING, WRONG_AMOUNT),
+                Arguments.of(PENDING, CAPTURED_AGAIN, CAPTURED, CHANGED),
                 //
                 Arguments.of(AUTHORIZED, AUTHORIZED_REPORT, AUTHORIZED, UNCHANGED),
                 Arguments.of(AUTHORIZED, FAILED_REPORT, FAILED, CHANGED),
                 Arguments.of(AUTHORIZED, CAPTURED_REPORT, CAPTURED, CHANGED),
-                Arguments.of(AUTHORIZED, WRONG_AMOUNT, AUTHORIZED, CONTRADICTION),
-                Arguments.of(AUTHORIZED, WRONG_CURRENCY, AUTHORIZED, CONTRADICTION),
+                Arguments.of(AUTHORIZED, OTHER_AMOUNT, AUTHORIZED, WRONG_AMOUNT),
+                Arguments.of(AUTHORIZED, OTHER_CURRENCY, AUTHORIZED, WRONG_AMOUNT),
                 //
                 Arguments.of(FAILED, AUTHORIZED_REPORT, FAILED, UNCHANGED),
                 Arguments.of(FAILED, FAILED_REPORT, FAILED, UNCHANGED),
                 Arguments.of(FAILED, CAPTURED_REPORT, CAPTURED, CHANGED),
-                Arguments.of(FAILED, WRONG_AMOUNT, FAILED, CONTRADICTION),
-                Arguments.of(FAILED, WRONG_CURRENCY, FAILED, CONTRADICTION),
+                Arguments.of(FAILED, OTHER_AMOUNT, FAILED, WRONG_AMOUNT),
+                Arguments.of(FAILED, OTHER_CURRENCY, FAILED, WRONG_AMOUNT),
                 //
                 Arguments.of(CAPTURED, AUTHORIZED_REPORT, CAPTURED, UNCHANGED),
                 Arguments.of(CAPTURED, FAILED_REPORT, CAPTURED, UNCHANGED),
                 Arguments.of(CAPTURED, CAPTURED_REPORT, CAPTURED, UNCHANGED),
-                Arguments.of(CAPTURED, WRONG_AMOUNT, CAPTURED, CONTRADICTION),
-                Arguments.of(CAPTURED, WRONG_CURRENCY, CAPTURED, CONTRADICTION));
+                Arguments.of(CAPTURED, OTHER_AMOUNT, CAPTURED, WRONG_AMOUNT),
+                Arguments.of(CAPTURED, OTHER_CURRENCY, CAPTURED, WRONG_AMOUNT),
+                Arguments.of(CAPTURED, CAPTURED_AGAIN, CAPTURED, SECOND_CAPTURE));
     }
 
     /** Sequences of one to five events, with repetition: 363 of them. */
@@ -101,17 +109,35 @@ class PaymentStateTest {
 
     @Test
     void a_contradicting_capture_changes_nothing_wherever_it_appears() {
-        for (var reports : sequences(4, AUTHORIZED_REPORT, FAILED_REPORT, CAPTURED_REPORT, WRONG_AMOUNT)) {
+        for (var reports : sequences(4, AUTHORIZED_REPORT, FAILED_REPORT, CAPTURED_REPORT, OTHER_AMOUNT)) {
             var payment = paymentIn(PENDING);
             var withoutContradictions = paymentIn(PENDING);
             for (var report : reports) {
                 payment.apply(report);
-                if (report != WRONG_AMOUNT) {
+                if (report != OTHER_AMOUNT) {
                     withoutContradictions.apply(report);
                 }
             }
 
             assertThat(payment.status()).as("after %s", reports).isEqualTo(withoutContradictions.status());
+        }
+    }
+
+    /** The provider may have charged the customer twice. The first one stays, and the second must not look normal. */
+    @Test
+    void of_two_captures_at_different_times_the_second_is_always_reported() {
+        for (var reports : sequences(4, AUTHORIZED_REPORT, FAILED_REPORT, CAPTURED_REPORT, CAPTURED_AGAIN)) {
+            var payment = paymentIn(PENDING);
+            var outcomes = reports.stream().map(payment::apply).toList();
+            var first = reports.stream()
+                    .filter(Captured.class::isInstance)
+                    .findFirst()
+                    .orElse(null);
+
+            assertThat(outcomes.contains(SECOND_CAPTURE))
+                    .as("second capture reported in %s", reports)
+                    .isEqualTo(reports.contains(CAPTURED_REPORT) && reports.contains(CAPTURED_AGAIN));
+            assertThat(payment.capturedAt()).isEqualTo(first == null ? null : ((Captured) first).at());
         }
     }
 

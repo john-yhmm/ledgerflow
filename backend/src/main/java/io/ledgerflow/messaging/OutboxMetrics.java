@@ -15,7 +15,7 @@ class OutboxMetrics {
                 .description("Age of the oldest undelivered notification. Grows when the merchant does not answer.")
                 .register(metrics);
         Gauge.builder("ledgerflow.outbox.dead", queue, OutboxQueue::countDead)
-                .description("Notifications that were given up. The merchant does not know about these payments.")
+                .description("Notifications that were given up. The merchant may not know about these payments.")
                 .register(metrics);
     }
 

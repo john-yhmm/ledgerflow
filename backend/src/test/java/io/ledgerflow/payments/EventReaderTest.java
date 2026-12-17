@@ -19,15 +19,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 class EventReaderTest {
 
     private static final Instant RECEIVED_AT = Instant.parse("2026-12-01T03:00:05Z");
+    private static final Instant AT = Instant.parse("2026-12-01T03:00:00Z");
     private static final String CAPTURED = SimpayWebhook.captured("pay_1", 100_000);
 
     @Test
     void a_capture_is_understood() {
         assertThat(read(CAPTURED))
                 .isEqualTo(new Understood(
-                        new EventFacts("payment.captured", "pay_1", 100_000L, "THB"),
-                        new ProviderReport.Captured(Money.thb(100_000)),
-                        Instant.parse("2026-12-01T03:00:00Z")));
+                        new EventFacts("payment.captured", "pay_1", 100_000L, "THB", AT),
+                        new ProviderReport.Captured(Money.thb(100_000), AT)));
     }
 
     @Test
@@ -56,7 +56,7 @@ class EventReaderTest {
     @Test
     void another_type_is_irrelevant() {
         assertThat(read("{\"type\": \"customer.created\", \"data\": {}}"))
-                .isEqualTo(new Irrelevant(new EventFacts("customer.created", null, null, null)));
+                .isEqualTo(new Irrelevant(new EventFacts("customer.created", null, null, null, null)));
     }
 
     @ParameterizedTest(name = "{0}: {1}")
@@ -95,6 +95,20 @@ class EventReaderTest {
                 Arguments.of("no time", Reason.TIME_INVALID, CAPTURED.replace("timestamp", "time")),
                 Arguments.of("time without offset", Reason.TIME_INVALID, CAPTURED.replace("00Z", "00")),
                 Arguments.of("time as number", Reason.TIME_INVALID, time("1764558000")),
+                Arguments.of(
+                        "time that was never set (Go)", Reason.TIME_BEFORE_BOOKS, time("\"0001-01-01T00:00:00Z\"")),
+                Arguments.of(
+                        "time that was never set (Unix)", Reason.TIME_BEFORE_BOOKS, time("\"1970-01-01T00:00:00Z\"")),
+                Arguments.of(
+                        "last moment before the books open",
+                        Reason.TIME_BEFORE_BOOKS,
+                        time("\"2025-12-31T23:59:59+07:00\"")),
+                Arguments.of("year that cannot be stored", Reason.TIME_INVALID, time("\"+999999999-01-01T00:00:00Z\"")),
+                Arguments.of("refund", Reason.TYPE_NOT_SUPPORTED, CAPTURED.replace("captured", "refunded")),
+                Arguments.of(
+                        "refund, unreadable amount",
+                        Reason.TYPE_NOT_SUPPORTED,
+                        amount("1.5").replace("captured", "refunded")),
                 Arguments.of("time in the future", Reason.TIME_IN_FUTURE, time("\"2026-12-01T03:05:06Z\"")));
     }
 
@@ -103,13 +117,26 @@ class EventReaderTest {
         assertThat(read(time("\"2026-12-01T03:05:05Z\""))).isInstanceOf(Understood.class);
     }
 
+    @Test
+    void the_first_moment_of_the_books_is_accepted() {
+        assertThat(read(time("\"2026-01-01T00:00:00+07:00\""))).isInstanceOf(Understood.class);
+    }
+
+    /** PostgreSQL stores microseconds. A finer time would differ from its stored copy and look like a second capture. */
+    @Test
+    void the_time_is_cut_to_what_can_be_stored() {
+        assertThat(read(time("\"2026-12-01T03:00:00.123456789Z\"")).facts().occurredAt())
+                .isEqualTo(Instant.parse("2026-12-01T03:00:00.123456Z"));
+    }
+
     /** An operator has to see which payment and how much money an unusable event is about. */
     @Test
     void what_could_be_read_is_kept() {
         assertThat(read(amount("100000.99")).facts())
-                .isEqualTo(new EventFacts("payment.captured", "pay_1", null, "THB"));
+                .isEqualTo(new EventFacts("payment.captured", "pay_1", null, "THB", AT));
         assertThat(read(CAPTURED.replace("timestamp", "time")).facts())
-                .isEqualTo(new EventFacts("payment.captured", "pay_1", 100_000L, "THB"));
+                .isEqualTo(new EventFacts("payment.captured", "pay_1", 100_000L, "THB", null));
+        assertThat(read(time("\"1970-01-01T00:00:00Z\"")).facts().occurredAt()).isEqualTo(Instant.EPOCH);
         assertThat(read("captured!").facts()).isEqualTo(EventFacts.NONE);
     }
 

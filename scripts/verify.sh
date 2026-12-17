@@ -14,8 +14,10 @@ case "$mode" in
 esac
 
 finished=false
+scratch=$(mktemp -d)
 on_exit() {
   local status=$?
+  rm -rf "$scratch"
   if [ "$finished" != true ]; then
     echo
     echo "RESULT: FAILED ($mode)"
@@ -59,14 +61,26 @@ PY
 }
 
 require_java_25
+uncommitted=""
+[ -z "$(git status --porcelain)" ] || uncommitted=" + uncommitted changes"
+version="$(git rev-parse --short HEAD)$uncommitted"
 step "Commit"
-echo "$(git rev-parse --short HEAD) on $(git branch --show-current)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes')"
+echo "$version on $(git branch --show-current)"
 
 step "Migrations"
 check_migrations
 
 step "Feature list"
-python3 -I scripts/check_features.py feature-list.json
+# Requirements that are already on the main branch must still be there.
+baseline=()
+for main in main origin/main; do
+  if git cat-file -e "$main:feature-list.json" 2>/dev/null; then
+    git show "$main:feature-list.json" >"$scratch/baseline.json"
+    baseline=(--baseline "$scratch/baseline.json")
+    break
+  fi
+done
+python3 -I scripts/check_features.py feature-list.json ${baseline[@]+"${baseline[@]}"}
 
 if [ "$mode" = quick ]; then
   step "Format, compile, unit tests, module rules"
@@ -84,7 +98,7 @@ step "Format, compile, all tests"
 (cd backend && ./mvnw -B -q clean spotless:check verify)
 
 step "Claims in the feature list"
-python3 -I scripts/check_features.py feature-list.json backend/target/surefire-reports backend/target/failsafe-reports
+python3 -I scripts/check_features.py feature-list.json --reports backend/target/surefire-reports backend/target/failsafe-reports
 
 step "Summary"
 echo "unit tests:     $(count_tests backend/target/surefire-reports)"
@@ -93,4 +107,4 @@ echo "java:           $("$(java_command)" -XshowSettings:properties -version 2>&
 echo "postgres:       $(sed -n 's/^ *image: //p' compose.yaml)"
 finished=true
 echo
-echo "RESULT: FULL PASS"
+echo "RESULT: FULL PASS ($version)"

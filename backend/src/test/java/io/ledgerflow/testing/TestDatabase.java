@@ -53,6 +53,21 @@ public final class TestDatabase {
         return DriverManager.getConnection(url(), role.username(), role.password());
     }
 
+    /** Freezes PostgreSQL. Connections stay open and nothing answers, as after a network failure nobody noticed. */
+    public static void pause() {
+        CONTAINER
+                .getDockerClient()
+                .pauseContainerCmd(CONTAINER.getContainerId())
+                .exec();
+    }
+
+    public static void resume() {
+        CONTAINER
+                .getDockerClient()
+                .unpauseContainerCmd(CONTAINER.getContainerId())
+                .exec();
+    }
+
     /**
      * Only a superuser can do this: the replica setting switches off the triggers that protect the journal, also for
      * the owner.

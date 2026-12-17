@@ -59,10 +59,10 @@ In none of these cases is the same event applied twice.
 |---|---|---|
 | Before the inbox commit | Nothing. No 200 was sent. | The provider sends it again |
 | After the inbox commit, before the 200 | Event RECEIVED | The redelivery is deduplicated; the event is processed |
-| After the claim | Event RECEIVED, attempt counted | Claimed again after 60 s |
-| During processing | Rolled back by PostgreSQL | Claimed again after 60 s |
+| After the claim | Event RECEIVED, attempt counted | Claimed again after 60 s; quarantined if it was the tenth attempt |
+| During processing | Rolled back by PostgreSQL | The same |
 | After the processing commit | Payment, entry and outbox event all exist | The relay publishes |
-| After the notification was sent, before it was marked | Outbox event PENDING | **Sent again with the same id** |
+| After the notification was sent, before it was marked | Outbox event PENDING | **Sent again with the same id**; DEAD if it was the fifteenth attempt, although the merchant has it |
 
 The last row is why delivery is at least once and never exactly once. The sender cannot know whether the receiver got the message, so it sends again, and the receiver must deduplicate by `webhook-id`.
 
@@ -70,11 +70,13 @@ The last row is why delivery is at least once and never exactly once. The sender
 
 A frozen process keeps its database connection and its locks. `SKIP LOCKED` would then make other workers pass over that row in silence. The application's database role has a 15-second transaction limit, so PostgreSQL ends the session and releases the locks.
 
+A connection can also die without notice, for example when a firewall drops it. PostgreSQL's message never arrives then, so the driver gives up by itself after 20 seconds. Without that limit, the thread would wait until the next restart.
+
 ## Three layers against double posting
 
 1. **Delivery.** The inbox is unique on provider, webhook id and body hash.
 2. **Business.** A second webhook id for the same capture passes layer 1. The payment row lock and the state machine stop it.
-3. **Backstop.** One capture entry per payment is a unique constraint. Reaching it means layers 1 and 2 have a bug, so it raises an alert and is never ignored.
+3. **Backstop.** One capture entry per payment is a unique constraint. Reaching it means layers 1 and 2 have a bug, so the event is quarantined as `DATABASE_REJECTED`, an error is logged, and it is never ignored.
 
 The body hash is in the first key on purpose. If a provider reuses an id for different content, both versions are kept and evaluated. Without it, the second would get a 200 and vanish.
 

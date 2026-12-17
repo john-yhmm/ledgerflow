@@ -10,6 +10,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.TestDatabase;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,16 +25,11 @@ class TestRulesTest {
     @Test
     void no_test_is_rolled_back_at_the_end() {
         var reason = "a rollback hides everything PostgreSQL checks at commit, such as the balance of an entry";
-        noClasses()
-                .should()
-                .beMetaAnnotatedWith(Transactional.class)
-                .because(reason)
-                .check(tests);
-        noMethods()
-                .should()
-                .beMetaAnnotatedWith(Transactional.class)
-                .because(reason)
-                .check(tests);
+        // Spring's test support accepts both annotations.
+        for (var annotation : List.of(Transactional.class, jakarta.transaction.Transactional.class)) {
+            noClasses().should().beMetaAnnotatedWith(annotation).because(reason).check(tests);
+            noMethods().should().beMetaAnnotatedWith(annotation).because(reason).check(tests);
+        }
     }
 
     @Test

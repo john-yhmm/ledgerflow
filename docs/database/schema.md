@@ -43,7 +43,7 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | `journal_entry.source_id` | The business fact recorded; for a capture, the payment id | Unique together with `posting_type` |
 | `journal_entry.total_minor` | Total in satang | Above 0; debits and credits must each equal it |
 | `journal_entry.effective_at` | When the capture happened, from the provider | |
-| `journal_entry.accounting_date` | That time as a day in Bangkok | |
+| `journal_entry.accounting_date` | That time as a day in Bangkok | Not before 2026-01-01, and not before that day. Later is possible, for the time when periods can be closed. |
 | `journal_entry.posted_at` | Database time | The application has no privilege to set it |
 | `journal_line.side` | `D` or `C` | |
 | `journal_line.amount_minor` | Amount in satang | Above 0 |
@@ -59,6 +59,7 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | `order_reference` | The order it pays for | Not unique: an order may need a second payment |
 | `amount_minor`, `currency` | What we expect to be captured | The application cannot update them |
 | `status` | PENDING, AUTHORIZED, FAILED or CAPTURED | Only moves to a higher rank |
+| `captured_at` | When the provider captured the money | Set exactly when `status` is CAPTURED |
 | `version` | Goes up by one with each stored change | Managed by JPA |
 | `created_at` | Database time | The application cannot set it |
 
@@ -73,7 +74,7 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `correlation_id` | Created when the webhook is stored | Copied to everything it causes |
 | `status`, `reason_code`, `finished_at` | RECEIVED, PROCESSED, IGNORED or QUARANTINED, and why | A reason is required for the last two |
 | `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | Claims and retries | `attempts` never goes down |
-| `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency` | What the body says | NULL if missing, unreadable or not read yet |
+| `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency`, `occurred_at` | What the body says | NULL if missing, unreadable or not read yet |
 
 ## messaging
 
@@ -90,7 +91,7 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 
 ## audit
 
-`operator_action` records who did what to which object, when, and why. The application can insert and read rows but not change or delete them. A reason is required for everything except registering a payment.
+`operator_action` records who did what to which object, when, and why. The application can only insert rows. It cannot read, change or delete them. A reason is required for everything except registering a payment.
 
 ## Why constraints exist although Java also validates
 
@@ -113,6 +114,8 @@ Violations have names, so code and tests can tell them apart:
 | Entry not balanced | `23514` | `journal_entry_balanced` |
 | Change to a posted row | `23001` | `journal_is_immutable` |
 | Second entry for one fact | `23505` | `journal_entry_one_per_fact` |
+| Date before the books open | `23514` | `journal_entry_within_books` |
+| Date before the day of the event in Bangkok | `23514` | `journal_entry_not_backdated` |
 | Payment registered twice | `23505` | `payment_one_per_provider_payment` |
 
 **What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
@@ -126,6 +129,7 @@ Violations have names, so code and tests can tell them apart:
 | `provider_event` unique on (`provider`, `webhook_id`, `body_sha256`) | One row per delivery |
 | `provider_event` on `next_attempt_at`, only RECEIVED rows | The worker looking for due work |
 | `provider_event` on `received_at`, only QUARANTINED rows | The operator's list |
+| `provider_event` on `finished_at`, only FAILED_AFTER_CAPTURE rows | The metric that counts them |
 | `outbox_event` unique on (`type`, `subject_id`) | One announcement per payment |
 | `outbox_event` on `next_attempt_at`, only PENDING rows | The relay looking for due work |
 | `outbox_event` on `created_at`, only DEAD rows | The operator's list |

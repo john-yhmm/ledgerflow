@@ -15,9 +15,12 @@ enum Reason {
     CURRENCY_INVALID,
     TIME_INVALID,
     TIME_IN_FUTURE,
+    TIME_BEFORE_BOOKS,
+    TYPE_NOT_SUPPORTED,
 
     // Quarantined: the event is clear, but cannot be applied.
     AMOUNT_MISMATCH,
+    SECOND_CAPTURE,
     DATABASE_REJECTED,
     ATTEMPTS_EXHAUSTED
 }

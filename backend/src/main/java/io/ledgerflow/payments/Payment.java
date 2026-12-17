@@ -27,8 +27,10 @@ class Payment {
         CHANGED,
         /** A repeated or outdated report. Nothing to do. */
         UNCHANGED,
-        /** The report does not fit what we expect. A person has to look at it. */
-        CONTRADICTION
+        /** Captured, but not what we expect. A person has to look at it. */
+        WRONG_AMOUNT,
+        /** Captured before at another time: the provider may have taken the money twice. */
+        SECOND_CAPTURE
     }
 
     @Id
@@ -53,6 +55,9 @@ class Payment {
     @Enumerated(EnumType.STRING)
     private PaymentStatus status;
 
+    @Column(insertable = false)
+    private Instant capturedAt;
+
     @Version
     private Long version;
 
@@ -75,16 +80,26 @@ class Payment {
     }
 
     /**
-     * The result does not depend on the order or the number of reports, because the status is the highest rank reported
-     * so far. The caller must hold the row lock: two threads that both see a lower status would both get CHANGED.
+     * The status does not depend on the order or the number of reports, because it is the highest rank reported so far.
+     * The caller must hold the row lock: two threads that both see a lower status would both get CHANGED.
      */
     Outcome apply(ProviderReport report) {
         return switch (report) {
             case Authorized() -> raiseTo(PaymentStatus.AUTHORIZED);
             case Failed() -> raiseTo(PaymentStatus.FAILED);
-            case Captured(Money amount) ->
-                amount.equals(expectedAmount()) ? raiseTo(PaymentStatus.CAPTURED) : Outcome.CONTRADICTION;
+            case Captured(Money amount, Instant at) -> capture(amount, at);
         };
+    }
+
+    private Outcome capture(Money amount, Instant at) {
+        if (!amount.equals(expectedAmount())) {
+            return Outcome.WRONG_AMOUNT;
+        }
+        if (status == PaymentStatus.CAPTURED) {
+            return at.equals(capturedAt) ? Outcome.UNCHANGED : Outcome.SECOND_CAPTURE;
+        }
+        capturedAt = at;
+        return raiseTo(PaymentStatus.CAPTURED);
     }
 
     private Outcome raiseTo(PaymentStatus reported) {
@@ -117,6 +132,10 @@ class Payment {
 
     PaymentStatus status() {
         return status;
+    }
+
+    Instant capturedAt() {
+        return capturedAt;
     }
 
     long version() {

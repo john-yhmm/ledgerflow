@@ -33,6 +33,18 @@ final class JournalRows {
         return id;
     }
 
+    void entry(String effectiveAt, String accountingDate) throws SQLException {
+        try (var insert = connection.prepareStatement("""
+                INSERT INTO ledger.journal_entry
+                    (id, posting_type, source_id, currency, total_minor, effective_at, accounting_date, correlation_id)
+                VALUES (gen_random_uuid(), 'PAYMENT_CAPTURE', gen_random_uuid(), 'THB', 1, ?::timestamptz, ?::date,
+                        gen_random_uuid())""")) {
+            insert.setString(1, effectiveAt);
+            insert.setString(2, accountingDate);
+            insert.executeUpdate();
+        }
+    }
+
     void line(UUID entry, int number, String account, String side, long amount) throws SQLException {
         try (var insert = connection.prepareStatement("""
                 INSERT INTO ledger.journal_line (entry_id, line_no, account_code, side, amount_minor, payment_id)

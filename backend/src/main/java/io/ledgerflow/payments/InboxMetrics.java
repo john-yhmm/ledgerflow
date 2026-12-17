@@ -15,7 +15,10 @@ class InboxMetrics {
                 .description("Age of the oldest event that is not finished. Grows when the worker stands still.")
                 .register(metrics);
         Gauge.builder("ledgerflow.inbox.quarantined", database, InboxMetrics::quarantined)
-                .description("Events that need a person. Their money is not in the ledger.")
+                .description("Events that need a person, because they could not be applied.")
+                .register(metrics);
+        Gauge.builder("ledgerflow.inbox.failed.after.capture", database, InboxMetrics::failedAfterCapture)
+                .description("Payments reported as failed after they were captured. Ask the provider what that means.")
                 .register(metrics);
     }
 
@@ -23,6 +26,12 @@ class InboxMetrics {
         return database.sql("""
                         SELECT coalesce(extract(epoch FROM now() - min(received_at)), 0)
                         FROM payments.provider_event WHERE status = 'RECEIVED'""").query(Double.class).single();
+    }
+
+    private static double failedAfterCapture(JdbcClient database) {
+        return database.sql("SELECT count(*) FROM payments.provider_event WHERE reason_code = 'FAILED_AFTER_CAPTURE'")
+                .query(Double.class)
+                .single();
     }
 
     private static double quarantined(JdbcClient database) {

@@ -1,5 +1,6 @@
 package io.ledgerflow;
 
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -26,6 +27,14 @@ class ApiErrorHandler extends ResponseEntityExceptionHandler {
                         .map(error -> new InvalidField(error.getField(), error.getDefaultMessage()))
                         .toList());
         return handleExceptionInternal(invalid, problem, headers, status, request);
+    }
+
+    /** The default text repeats the rejected value. */
+    @Override
+    protected ResponseEntity<Object> handleTypeMismatch(
+            TypeMismatchException mismatch, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        var problem = ProblemDetail.forStatusAndDetail(status, "A value in the address has the wrong format.");
+        return handleExceptionInternal(mismatch, problem, headers, status, request);
     }
 
     @Override

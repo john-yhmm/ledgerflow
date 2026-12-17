@@ -3,6 +3,8 @@ package io.ledgerflow.testing;
 import io.ledgerflow.LedgerflowApplication;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +13,8 @@ import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTe
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -68,9 +72,12 @@ public abstract class DatabaseTest {
 
     /** Sends a correctly signed webhook and expects it to be stored. */
     protected final void deliver(String webhookId, String body) {
-        var webhook = SimpayWebhook.of(webhookId, body);
+        deliver("simpay", SimpayWebhook.of(webhookId, body));
+    }
+
+    protected final void deliver(String provider, SimpayWebhook webhook) {
         http.post()
-                .uri("/webhooks/simpay")
+                .uri("/webhooks/" + provider)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("webhook-id", webhook.id())
                 .header("webhook-timestamp", Long.toString(webhook.timestamp()))
@@ -79,6 +86,23 @@ public abstract class DatabaseTest {
                 .exchange()
                 .expectStatus()
                 .isOk();
+    }
+
+    /**
+     * Reads or prepares what the application may not touch, such as the audit log or the time an event was received. The
+     * application's own work is never done this way.
+     */
+    protected static List<Map<String, Object>> asSuperuser(String sql) {
+        try (var superuser = TestDatabase.connect(Role.SUPERUSER)) {
+            var database = new JdbcTemplate(new SingleConnectionDataSource(superuser, true));
+            if (sql.stripLeading().startsWith("SELECT")) {
+                return database.queryForList(sql);
+            }
+            database.update(sql);
+            return List.of();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @BeforeEach

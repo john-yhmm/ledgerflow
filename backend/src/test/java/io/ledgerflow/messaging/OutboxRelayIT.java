@@ -1,5 +1,6 @@
 package io.ledgerflow.messaging;
 
+import static io.ledgerflow.testing.Rejection.UNIQUE_VIOLATION;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -9,7 +10,9 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 
 import io.ledgerflow.shared.Money;
 import io.ledgerflow.testing.DatabaseTest;
+import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.MerchantServer;
+import io.ledgerflow.testing.Rejection;
 import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
@@ -17,11 +20,14 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -211,13 +217,18 @@ class OutboxRelayIT extends DatabaseTest {
 
         merchant.reset();
         requeue("{\"reason\": \"merchant is back\"}").expectStatus().isNoContent();
+        assertThat(event()).containsEntry("attempts", 15).containsEntry("attempt_limit", 30);
+        assertThat(
+                        asSuperuser(
+                                "SELECT xmin::text FROM messaging.outbox_event UNION SELECT xmin::text FROM audit.operator_action"))
+                .as("requeue and audit row in one transaction")
+                .hasSize(1);
         relay.publishNext();
 
         assertThat(event()).containsEntry("status", "PUBLISHED").containsEntry("attempts", 16);
         assertThat(merchant.received()).hasSize(1);
-        assertThat(database.sql("SELECT action, subject_id, operator, reason FROM audit.operator_action")
-                        .query()
-                        .singleRow())
+        assertThat(asSuperuser("SELECT action, subject_id, operator, reason FROM audit.operator_action"))
+                .singleElement(InstanceOfAssertFactories.map(String.class, Object.class))
                 .containsEntry("action", "OUTBOX_EVENT_REQUEUED")
                 .containsEntry("subject_id", event().get("id"))
                 .containsEntry("operator", "operator")
@@ -255,6 +266,83 @@ class OutboxRelayIT extends DatabaseTest {
         assertThat(event()).containsEntry("status", "PUBLISHED");
     }
 
+    /** It was slow, another instance gave up in the meantime, and then the merchant said yes after all. */
+    @Test
+    void a_success_is_recorded_even_after_the_event_was_given_up() {
+        var slow = queue.claimNext().orElseThrow();
+        queue.giveUp(slow, "TIMEOUT");
+        assertThat(event()).containsEntry("status", "DEAD");
+
+        queue.markPublished(slow);
+
+        assertThat(event()).containsEntry("status", "PUBLISHED");
+    }
+
+    @Test
+    void the_list_of_dead_events_continues_after_the_first_hundred() {
+        for (var number = 1; number <= 101; number++) {
+            asSuperuser("""
+                    INSERT INTO messaging.outbox_event
+                        (id, type, subject_id, payload, correlation_id, created_at, status, finished_at, last_error)
+                    VALUES (gen_random_uuid(), 'payment.captured', gen_random_uuid(), '{}', gen_random_uuid(),
+                            now() - interval '%1$d minutes', 'DEAD', now(), 'number %1$d')""".formatted(number));
+        }
+
+        listDead()
+                .expectBody()
+                .jsonPath("$.count")
+                .isEqualTo(101)
+                .jsonPath("$.events.length()")
+                .isEqualTo(100)
+                .jsonPath("$.events[0].lastError")
+                .isEqualTo("number 101");
+        listDead("&offset=100")
+                .expectBody()
+                .jsonPath("$.events.length()")
+                .isEqualTo(1)
+                .jsonPath("$.events[0].lastError")
+                .isEqualTo("number 1");
+    }
+
+    @Test
+    void two_requeues_at_once_count_as_one() throws SQLException {
+        useUpAllAttempts();
+
+        List<CompletableFuture<Integer>> answers;
+        try (var blocker = TestDatabase.connect(Role.SUPERUSER)) { // only holds a lock
+            blocker.setAutoCommit(false);
+            blocker.createStatement().execute("SELECT * FROM messaging.outbox_event FOR UPDATE");
+            answers = Stream.of("first", "second")
+                    .map(reason -> CompletableFuture.supplyAsync(() -> requeue("{\"reason\": \"" + reason + "\"}")
+                            .returnResult()
+                            .getStatus()
+                            .value()))
+                    .toList();
+            LockWaits.awaitBlockedSessions(2);
+            blocker.rollback();
+        }
+
+        assertThat(answers.stream().map(CompletableFuture::join)).containsExactlyInAnyOrder(204, 409);
+        assertThat(asSuperuser("SELECT * FROM audit.operator_action")).hasSize(1);
+    }
+
+    @Test
+    void the_claim_lasts_longer_than_the_slowest_allowed_call() {
+        queue.claimNext();
+
+        assertThat(database.sql("SELECT extract(epoch FROM next_attempt_at - now())::int FROM messaging.outbox_event")
+                        .query(Integer.class)
+                        .single())
+                .isCloseTo(90, within(2));
+    }
+
+    @Test
+    void a_payment_is_announced_once() {
+        assertThat(Rejection.of(() -> transaction.executeWithoutResult(status -> outbox.announce(new CapturedPayment(
+                        PAYMENT, "order-1", Money.thb(100_000), Instant.now(), 1, UUID.randomUUID())))))
+                .isEqualTo(new Rejection(UNIQUE_VIOLATION, "outbox_event_one_per_subject"));
+    }
+
     @Test
     void the_claim_is_committed_before_the_merchant_is_called() {
         var attempts = new AtomicLong();
@@ -290,10 +378,7 @@ class OutboxRelayIT extends DatabaseTest {
                 .expectStatus()
                 .isNotFound();
 
-        assertThat(database.sql("SELECT count(*) FROM audit.operator_action")
-                        .query(Long.class)
-                        .single())
-                .isZero();
+        assertThat(asSuperuser("SELECT * FROM audit.operator_action")).isEmpty();
     }
 
     @Test
@@ -340,8 +425,12 @@ class OutboxRelayIT extends DatabaseTest {
     }
 
     private ResponseSpec listDead() {
+        return listDead("");
+    }
+
+    private ResponseSpec listDead(String more) {
         return http.get()
-                .uri("/api/v1/outbox-events?status=DEAD")
+                .uri("/api/v1/outbox-events?status=DEAD" + more)
                 .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
                 .exchange();
     }

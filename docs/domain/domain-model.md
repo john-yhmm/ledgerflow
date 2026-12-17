@@ -24,10 +24,12 @@ The lines in the diagram are relationships between ideas. Between modules they a
 |---|---|---|---|---|
 | authorized | AUTHORIZED | ignore | ignore | ignore |
 | failed | FAILED | FAILED | ignore | ignore, count it |
-| captured, amount matches | CAPTURED + post | CAPTURED + post | CAPTURED + post | ignore |
+| captured, amount matches | CAPTURED + post | CAPTURED + post | CAPTURED + post | same time: ignore; other time: quarantine |
 | captured, amount or currency differs | quarantine | quarantine | quarantine | quarantine |
 
 The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only move a payment to a higher rank. The final state is therefore the highest rank ever reported, and taking a maximum does not depend on order or on repetition. That is why duplicates and reordering are harmless.
+
+**A capture at another time is not a repetition.** The same capture reported twice carries the same time, even under another webhook id. Another time means that the provider may have charged the customer twice. The first capture that we process is posted, and the other one goes to quarantine as `SECOND_CAPTURE`. The status still does not depend on the order. Which of the two times is in the books does, and that is why a person is told.
 
 **Assumption:** `failed` describes one attempt and is not final. A customer whose card is declined may try again on the same provider payment. Stripe PaymentIntents work this way. If the provider reports a capture, we record it even after a failure, because the money exists.
 
@@ -39,7 +41,7 @@ The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only
 |---|---|---|
 | RECEIVED | Stored, waiting or being retried | any of the others |
 | PROCESSED | Changed the payment | final |
-| IGNORED | Valid, but nothing to do: duplicate, outdated, or a type we do not handle | final |
+| IGNORED | Valid, but nothing to do: duplicate, outdated, or a type we do not handle and that carries no amount | final |
 | QUARANTINED | Contradicts what we know, cannot be read, or ran out of attempts | RECEIVED, by operator requeue |
 
 ## Invariants
@@ -54,4 +56,4 @@ The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only
 | I6 | The expected amount and currency of a payment never change | Column privileges, no update mapping |
 | I7 | Every operator change has an audit row | Same transaction |
 
-The test suite checks these rules with its own SQL after every database test. See [strategy.md](../testing/strategy.md).
+After every database test, the test suite checks I1, I3 and I4 with its own SQL. The others have tests of their own. See [strategy.md](../testing/strategy.md).
