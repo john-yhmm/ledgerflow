@@ -9,6 +9,7 @@ import io.ledgerflow.testing.DatabaseTest;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -231,7 +232,7 @@ class QuarantineIT extends DatabaseTest {
         quarantineOne();
         var id = eventId();
 
-        var answers = java.util.stream.Stream.of("first", "second")
+        var answers = Stream.of("first", "second")
                 .map(reason -> CompletableFuture.supplyAsync(() -> requeue(id, "{\"reason\": \"" + reason + "\"}")
                         .returnResult()
                         .getStatus()

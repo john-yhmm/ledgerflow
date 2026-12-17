@@ -53,9 +53,16 @@ class SecurityConfiguration {
                         .hasRole(OPERATOR)
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments")
                         .hasRole(OPERATOR)
-                        .requestMatchers(HttpMethod.GET, "/api/v1/payments/{id}", "/api/v1/provider-events")
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/payments/{id}",
+                                "/api/v1/provider-events",
+                                "/api/v1/outbox-events")
                         .hasRole(OPERATOR)
-                        .requestMatchers(HttpMethod.POST, "/api/v1/provider-events/{id}/requeue")
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/v1/provider-events/{id}/requeue",
+                                "/api/v1/outbox-events/{id}/requeue")
                         .hasRole(OPERATOR)
                         .anyRequest()
                         .denyAll())

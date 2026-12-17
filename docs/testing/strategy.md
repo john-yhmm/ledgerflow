@@ -63,5 +63,6 @@ Not tested yet, so no number may be quoted. When it is, the note must state the 
 ## Known limits of these tests
 
 - The test container runs PostgreSQL with `fsync` off. Killing the application proves nothing about losing power on the database server.
-- The crash test kills the application at one chosen point. The other points rest on PostgreSQL's transaction guarantees and on the commit-failure test.
+- The crash tests kill the application at two chosen points: inside the processing transaction, and after the merchant received a notification. The other points rest on PostgreSQL's transaction guarantees and on the commit-failure test.
+- After a kill, the tests do not wait a minute for the claim to expire. They make the row due by hand.
 - `verify.sh` can be fooled by someone who edits its reports. Run it yourself before accepting a feature.

@@ -19,6 +19,7 @@ You need JDK 25, Docker, `jq`, `curl`, `openssl` and `python3`. Details: [docs/o
 ```bash
 ./init.sh                  # checks tools, creates .env, starts PostgreSQL, migrates, smoke-tests the app
 ./scripts/run-app.sh       # runs the application on http://127.0.0.1:8080
+./scripts/demo.sh          # in a second terminal: duplicates, reordering and forgeries against it
 ./scripts/verify.sh quick  # format, compile, unit tests, module rules (no Docker)
 ./scripts/verify.sh full   # everything, against a real PostgreSQL
 ```

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.ledgerflow.testing.DatabaseTest;
+import io.ledgerflow.testing.MerchantServer;
 import io.ledgerflow.testing.SimpayWebhook;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
@@ -28,7 +29,9 @@ class JournalPrivilegeCheckIT extends DatabaseTest {
                         "--spring.datasource.username=" + Role.OWNER.username(),
                         "--spring.datasource.password=" + Role.OWNER.password(),
                         "--ledgerflow.operator.password=" + OPERATOR_PASSWORD,
-                        "--ledgerflow.webhooks.providers.simpay=" + SimpayWebhook.CURRENT_SECRET))
+                        "--ledgerflow.webhooks.providers.simpay=" + SimpayWebhook.CURRENT_SECRET,
+                        "--ledgerflow.merchant.url=http://127.0.0.1:1/",
+                        "--ledgerflow.merchant.secret=" + MerchantServer.SECRET))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ledgerflow_owner can change posted journal rows");
     }

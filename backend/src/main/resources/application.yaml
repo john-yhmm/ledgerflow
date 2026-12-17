@@ -61,6 +61,9 @@ ledgerflow:
     poll-interval: 500ms
   operator:
     password: ${LEDGERFLOW_OPERATOR_PASSWORD}
+  merchant:
+    url: ${LEDGERFLOW_MERCHANT_URL}
+    secret: ${LEDGERFLOW_MERCHANT_WEBHOOK_SECRET}
   webhooks:
     providers:
       # One secret, or two separated by a comma while one replaces the other.

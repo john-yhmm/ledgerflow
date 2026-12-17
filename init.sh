@@ -27,6 +27,8 @@ add_if_missing LEDGERFLOW_OWNER_PASSWORD "$(random_secret)"
 add_if_missing LEDGERFLOW_APP_PASSWORD "$(random_secret)"
 add_if_missing LEDGERFLOW_OPERATOR_PASSWORD "$(random_secret)"
 add_if_missing LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS "whsec_$(openssl rand -base64 32)"
+add_if_missing LEDGERFLOW_MERCHANT_WEBHOOK_SECRET "whsec_$(openssl rand -base64 32)"
+add_if_missing LEDGERFLOW_MERCHANT_URL "http://127.0.0.1:8090/notifications"
 add_if_missing LEDGERFLOW_DB_URL "jdbc:postgresql://127.0.0.1:55432/ledgerflow"
 git check-ignore -q .env || fail ".env is not ignored by git. Stop and fix .gitignore."
 echo "ok"
@@ -56,6 +58,7 @@ for _ in $(seq 1 90); do
     echo
     echo "Ready. Next:"
     echo "  ./scripts/run-app.sh       run the application"
+    echo "  ./scripts/demo.sh          play a difficult payment against it"
     echo "  ./scripts/verify.sh full   run all checks"
     exit 0
   fi

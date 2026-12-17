@@ -1,0 +1,75 @@
+# Explaining LedgerFlow
+
+Short answers to the questions an interviewer is likely to ask. Each points to the evidence. Practise with `/explain-and-defend`.
+
+## The project in one minute
+
+"LedgerFlow simulates how a marketplace receives payments. A provider reports a capture by webhook. The system verifies and stores the webhook, updates the payment, posts a double-entry journal entry and tells the merchant. The hard part is that webhooks come twice, late and in the wrong order, and that the process can die at any line. I can show a test that kills the packaged application inside the transaction and restarts it, and the ledger still has exactly one entry."
+
+Add the honest part yourself, before somebody asks: it uses synthetic data, no accountant has reviewed the model, and it has not been load-tested.
+
+## Questions
+
+**Is this exactly-once?**
+No. The merchant gets each notification at least once. If the answer is lost, I cannot know whether the message arrived, so I send it again with the same id, and the merchant has to ignore ids it knows. Inside my own database the effect happens once, because it is one transaction protected by locks and unique keys.
+*Evidence: `CrashRecoveryIT`, `OutboxRelayIT`.*
+
+**How do you stop double posting?**
+Three layers. The inbox has a unique key on provider, id and body hash. The payment row is locked, and its state machine lets it become CAPTURED only once. The ledger has a unique key per payment. The third should never be reached. If it is, that is a bug, and it raises an alarm and is not ignored.
+*[Note 0004](../engineering-notes/0004-claim-and-process.md)*
+
+**Events arrive in the wrong order. What happens?**
+The states have a rank, and a payment only moves up. The result is a maximum, and a maximum does not depend on order.
+*[Note 0002](../engineering-notes/0002-payment-state.md)*
+
+**Why not process the webhook inside the request?**
+Then my retries depend on the provider's schedule, and one faulty event makes my endpoint look broken. I store, answer 200, and process afterwards. The price is a worker and a short delay.
+*[ADR 0006](../architecture/adr/0006-store-webhooks-first-process-them-later.md)*
+
+**Why no Kafka?**
+There is one application, and nobody else reads these events. PostgreSQL gives me the queue in the same transaction as the data. With Kafka I would still need the outbox and the deduplication, and one more system to run. I would change my mind with several independent consumers, or a volume that one database cannot queue.
+*[ADR 0002](../architecture/adr/0002-use-postgresql-for-data-queues-and-locking-no-message-broker.md)*
+
+**What if a worker just freezes?**
+PostgreSQL ends its transaction after 15 seconds and releases the locks, because the application's role has a time limit. After 60 seconds another worker takes the event. If the frozen one wakes up, its attempt number is outdated, and it stops before changing anything.
+
+**Why is the balance check in the database and not in Java?**
+Java protects one code path. The rule must hold for every writer. It is a deferred trigger, because an entry is several rows and is incomplete until the last one.
+*[Note 0001](../engineering-notes/0001-ledger-posting.md)*
+
+**Why READ COMMITTED?**
+Every rule here depends on one row that I can lock, or on a unique key. For payouts it would not be enough: a balance is a sum over many rows, and two payouts could both see enough money. There I would lock a row per seller or use SERIALIZABLE.
+*[ADR 0008](../architecture/adr/0008-use-read-committed-with-explicit-row-locks.md)*
+
+**Why is the commission not booked at capture?**
+The webhook proves one thing: the money was captured. It does not prove that the order was delivered. A refund before delivery then never touches revenue.
+*[Accounting model](../domain/accounting-model.md)*
+
+**How do you know your tests are any good?**
+I removed each protection and looked at whether a test fails. Once nothing failed, and I added the missing test. Race tests do not just start threads: they hold a lock and wait until PostgreSQL reports the other session as blocked.
+*Tables in the [engineering notes](../engineering-notes/).*
+
+**What happens to money you cannot match?**
+It is quarantined and shown to an operator with its total. It is not in the ledger yet, and I know that this is the biggest accounting gap. The next step is a suspense account.
+
+**What would you do before real use?**
+TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, the suspense account, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.
+
+## Words to avoid
+
+| Do not say | Say |
+|---|---|
+| "exactly once" | "at least once, and the effect is idempotent" |
+| "guaranteed delivery" | "15 attempts over about five hours, then an operator" |
+| "it scales" | "not measured; workers claim rows in the database, so more instances should be possible" |
+| "compliant accounting" | "a simplified double-entry model" |
+| "immutable ledger" | "the application cannot change it; the database owner still could" |
+
+## Weak points to know
+
+- Quarantined money is not in the ledger, and a quarantined event cannot be closed.
+- A wrong registered amount cannot be repaired inside the system.
+- One operator with one password. No roles, no rate limit.
+- Nothing has been measured: no throughput, no latency.
+- More than one application instance at the same time has not been tested.
+- VAT timing is an assumption and probably the weakest part of the accounting model.

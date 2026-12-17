@@ -128,6 +128,7 @@ Violations have names, so code and tests can tell them apart:
 | `provider_event` on `received_at`, only QUARANTINED rows | The operator's list |
 | `outbox_event` unique on (`type`, `subject_id`) | One announcement per payment |
 | `outbox_event` on `next_attempt_at`, only PENDING rows | The relay looking for due work |
+| `outbox_event` on `created_at`, only DEAD rows | The operator's list |
 | `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

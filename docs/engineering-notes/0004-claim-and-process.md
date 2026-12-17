@@ -1,6 +1,6 @@
 # 0004. Claiming and processing an event
 
-2026-12-17. Features LF-005 and LF-006. Status: implemented and tested step by step. The background schedule that calls the worker has not been run yet; the process-kill test (LF-008) will do that.
+2026-12-17. Features LF-005 and LF-006. Status: implemented and tested. [Note 0005](0005-delivery-and-crashes.md) has the tests that run the packaged application with its background workers and kill it.
 
 ## Problem
 

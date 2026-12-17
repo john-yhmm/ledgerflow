@@ -107,5 +107,8 @@ public abstract class DatabaseTest {
                 "ledgerflow.webhooks.providers.simpay",
                 () -> SimpayWebhook.CURRENT_SECRET + "," + SimpayWebhook.PREVIOUS_SECRET);
         registry.add("ledgerflow.webhooks.providers.otherpay", () -> SimpayWebhook.OTHERPAY_SECRET);
+        registry.add("ledgerflow.merchant.url", MerchantServer.instance()::url);
+        registry.add("ledgerflow.merchant.secret", () -> MerchantServer.SECRET);
+        registry.add("ledgerflow.merchant.timeout", () -> "500ms");
     }
 }

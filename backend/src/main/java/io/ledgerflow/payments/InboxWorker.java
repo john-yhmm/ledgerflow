@@ -45,15 +45,28 @@ class InboxWorker {
                 switch (reading) {
                     case Unusable unusable -> inbox.quarantine(claim, facts, unusable.reason(), null);
                     case Irrelevant _ -> inbox.ignore(claim, facts, Reason.UNKNOWN_TYPE);
-                    case Understood event -> {
-                        if (processor.process(claim, event) == EventProcessor.Result.PAYMENT_UNKNOWN) {
-                            inbox.recordFailure(claim, facts, "PAYMENT_NOT_REGISTERED");
-                        }
-                    }
+                    case Understood event -> apply(claim, event);
                 }
             } catch (Throwable failure) {
                 // Also errors such as a full heap: the attempt is counted already, and this thread must go on.
                 handleFailure(claim, facts, failure);
+            }
+        }
+    }
+
+    private void apply(Claim claim, Understood event) {
+        switch (processor.process(claim, event)) {
+            case DONE ->
+                log.atInfo()
+                        .addKeyValue("eventId", claim.id())
+                        .addKeyValue("eventType", event.facts().type())
+                        .log("Event processed");
+            case PAYMENT_UNKNOWN -> {
+                log.atInfo().addKeyValue("eventId", claim.id()).log("Event waits for its payment to be registered");
+                inbox.recordFailure(claim, event.facts(), "PAYMENT_NOT_REGISTERED");
+            }
+            case NOT_AVAILABLE -> {
+                // Another worker has it.
             }
         }
     }

@@ -37,10 +37,13 @@ flowchart LR
 | Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge |
 | Replayed webhook | Five-minute window, then the inbox key | None known |
 | Header tricks (repeated or malformed headers) | Each header exactly once, in a strict format | |
+| Our own notification sent back to us as a provider webhook | Separate secrets for the two directions | Nothing checks that they differ; `init.sh` generates them separately |
 | One provider's message sent to another provider's path | Each provider has its own secrets; sharing one stops start-up | |
 | Very large body | JSON only; at most 64 KB is read | Slow clients can hold connections. Needs a proxy. |
 | Wrong amount through lenient parsing | Decimals, strings and duplicate keys are rejected | |
 | Wrong amount through a wrong unit | Comparison with the registered amount | The same mistake on both sides |
+| Application tricked into calling another address | The merchant URL comes from the configuration only; redirects are not followed | Whoever controls the configuration |
+| Merchant that answers slowly or without end | Time limits for connecting and for the whole answer; the content is not used | One slow merchant delays its own notifications |
 | Posted entries changed | Role privileges and triggers | The owner role can still do it |
 | Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it |
 | Stolen operator password | Generated, used only on the local machine | No lockout, no rate limit |

@@ -12,6 +12,7 @@ Everything not listed is denied.
 | `GET /api/v1/ledger/trial-balance` | no | no | yes |
 | `GET /api/v1/provider-events` | no | no | yes |
 | `POST /api/v1/provider-events/{id}/requeue` | no | no | yes, reason required, audited |
+| `GET /api/v1/outbox-events` | no | no | yes |
 | `POST /api/v1/outbox-events/{id}/requeue` | no | no | yes, reason required, audited |
 
 There is one operator and one role. There is no way to edit a journal entry, change a payment's amount or set a payment's state through the API.

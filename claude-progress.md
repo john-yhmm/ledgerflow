@@ -7,9 +7,26 @@ Newest first. Only results that were produced by running something are listed as
 | | |
 |---|---|
 | Branch | `feat/payment-capture`, not pushed |
-| Features passing | 6 of 24 (LF-001 to LF-006) |
-| Application | Captures payments from webhooks, posts them and writes outbox events. Nothing sends the outbox events yet. |
-| Next task | LF-007: outbox relay and signed notification. Then LF-008: process-kill test. |
+| Features passing | 10 of 24 (LF-001 to LF-010): the first milestone |
+| Application | Complete for the first milestone: webhook to ledger to signed notification |
+| Next task | Review by the four project agents, then the owner decides about merging |
+
+## 2026-12-17: relay, crash tests, metrics, simulator (LF-007 to LF-010)
+
+**Done**
+- `V6__index_dead_outbox_events.sql`, relay with signed notifications, list and requeue of dead events, metrics, traceable JSON logs.
+- `CrashRecoveryIT` kills the packaged application inside the processing transaction, and after the merchant received a notification.
+- `simulator/ProviderSimulator.java`, `scripts/simulator.sh`, `scripts/api.sh`, `scripts/demo.sh`, runbook, interview guide.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 131 unit tests and 237 database tests.
+- In a throwaway copy with its own database and `.env`: `./init.sh` from nothing, `./scripts/demo.sh` three times, and the manual crash steps from `docs/operations/local-development.md`. All as documented.
+- 14 mechanisms removed one at a time: each was noticed. Table in `docs/engineering-notes/0005-delivery-and-crashes.md`.
+
+**Not run**
+- The scripts against the owner's own `.env` and database.
+- The CI workflow. Nothing has been pushed.
+- More than one application instance at the same time.
 
 ## 2026-12-17: claim, process, quarantine, requeue (LF-005, LF-006)
 
@@ -20,9 +37,6 @@ Newest first. Only results that were produced by running something are listed as
 **Ran**
 - `./scripts/verify.sh full`: FULL PASS, 121 unit tests and 212 database tests.
 - 21 mechanisms removed one at a time: each was noticed. Table in `docs/engineering-notes/0004-claim-and-process.md`.
-
-**Not run**
-- `InboxSchedule`, which calls the worker in the background. Tests call the worker directly. The process-kill test will run it for real.
 
 **Known problems**
 - An operator cannot close a quarantined event, only requeue it. Repeated or hopeless events stay in the list.

@@ -16,6 +16,7 @@ import io.ledgerflow.testing.TestDatabase.Role;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -153,8 +154,7 @@ class WebhookEndpointIT extends DatabaseTest {
         var stale = SimpayWebhook.signed("msg_1", now() - 3_600, "{}".getBytes(UTF_8), SimpayWebhook.CURRENT_SECRET);
         var unsigned = new SimpayWebhook("msg_1", now(), "{}".getBytes(UTF_8), "v1,AAAA");
 
-        var answers = java.util.stream.Stream.of(
-                        send("simpay", stale), send("simpay", unsigned), send("nobody", unsigned))
+        var answers = Stream.of(send("simpay", stale), send("simpay", unsigned), send("nobody", unsigned))
                 .map(response -> new String(response.expectStatus()
                                 .isUnauthorized()
                                 .expectBody()

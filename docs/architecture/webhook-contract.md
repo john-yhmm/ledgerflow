@@ -43,7 +43,36 @@ Unknown fields are ignored, because a provider may add some.
 
 A 200 does not mean that the content made sense. Content is checked later, and problems appear in the operator's list of quarantined events.
 
-## Replacing a secret
+## From LedgerFlow to the merchant
+
+`POST` to `LEDGERFLOW_MERCHANT_URL`, signed the same way with another secret, `LEDGERFLOW_MERCHANT_WEBHOOK_SECRET`.
+
+```json
+{
+  "type": "payment.captured",
+  "timestamp": "2026-12-01T03:00:00Z",
+  "data": {
+    "paymentId": "3f1c...",
+    "orderReference": "order-1",
+    "amountMinor": 100000,
+    "currency": "THB",
+    "paymentVersion": 1
+  }
+}
+```
+
+`timestamp` is the time of the capture. `paymentId` is LedgerFlow's own id, not the provider's.
+
+What the merchant has to do:
+
+- Check the signature over the raw bytes, and the timestamp.
+- **Remember the `webhook-id` and ignore one it already knows.** Delivery is at least once. If an answer is lost, the same notification comes again with the same id.
+- Answer 2xx within five seconds, and do slow work afterwards. Anything else counts as "not delivered": other codes, redirects, a timeout, a lost connection.
+- Not rely on the order. `paymentVersion` goes up with every change of a payment, and gaps are normal.
+
+There are 15 attempts in about 5.4 hours. After that the notification is DEAD and an operator has to requeue it.
+
+## Replacing the provider's secret
 
 1. Put the new secret in front of the old one: `LEDGERFLOW_SIMPAY_WEBHOOK_SECRETS=whsec_new,whsec_old`, and restart.
 2. Switch the provider to the new secret.

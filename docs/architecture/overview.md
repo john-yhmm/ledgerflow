@@ -66,5 +66,5 @@ Mixing the two has one trap: Hibernate delays its UPDATE until a flush. The paym
 
 - Each stored webhook gets a correlation id. It is saved in the inbox, the journal entry and the outbox event, and is on every related log line. It has to be stored, because the work crosses threads and process restarts.
 - Logs are structured JSON.
-- Metrics cover accepted and rejected webhooks, the age of the oldest waiting row, and the number of quarantined and dead rows.
+- Metrics cover accepted and rejected webhooks, the age of the oldest waiting row, and the number of quarantined and dead rows. The last three are read from the database at each scrape, so they survive a restart. Names and meaning are in the [runbook](../operations/runbook.md).
 - Tracing is deferred until there is a second service to trace into.
