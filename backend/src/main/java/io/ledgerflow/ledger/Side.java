@@ -13,4 +13,12 @@ enum Side {
     String code() {
         return code;
     }
+
+    static Side ofCode(String code) {
+        return DEBIT.code.equals(code) ? DEBIT : CREDIT;
+    }
+
+    Side opposite() {
+        return this == DEBIT ? CREDIT : DEBIT;
+    }
 }

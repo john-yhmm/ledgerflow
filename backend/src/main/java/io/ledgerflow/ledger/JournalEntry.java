@@ -4,22 +4,29 @@ import io.ledgerflow.shared.Money;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * An entry that is about to be posted. It does not check its own balance: the database does, for every writer, and a
  * second check here could only agree with it or hide a difference.
+ *
+ * @param revision position in the history of the fact: 1 is its first posting, 2 reverses that, 3 is the next posting
  */
 record JournalEntry(
         UUID id,
         String postingType,
         UUID sourceId,
+        int revision,
         Money total,
         Instant effectiveAt,
         LocalDate accountingDate,
         UUID correlationId,
         List<JournalLine> lines) {
+
+    static final String PAYMENT_CAPTURE = "PAYMENT_CAPTURE";
 
     private static final ZoneId BOOKS = ZoneId.of("Asia/Bangkok");
 
@@ -35,14 +42,63 @@ record JournalEntry(
         var amount = capture.amount().minorUnits();
         return new JournalEntry(
                 UUID.randomUUID(),
-                "PAYMENT_CAPTURE",
+                PAYMENT_CAPTURE,
                 payment,
+                1,
                 capture.amount(),
                 capture.capturedAt(),
-                LocalDate.ofInstant(capture.capturedAt(), BOOKS),
+                dayInTheBooks(capture.capturedAt()),
                 capture.correlationId(),
                 List.of(
                         new JournalLine(PROVIDER_RECEIVABLE, Side.DEBIT, amount, payment),
                         new JournalLine(ORDER_FUNDS_HELD, Side.CREDIT, amount, payment)));
+    }
+
+    /**
+     * What has to be posted so that {@code correct} counts and this entry no longer does: the exact reversal, then the
+     * correct entry.
+     *
+     * <p>Both count on the day of the correction, so that the books of a past day never change afterwards. The limits
+     * matter only around midnight, when the provider's clock is ahead of ours: an entry must not count before its event,
+     * and a reversal must not count before the entry that it reverses.
+     */
+    List<JournalEntry> correctedBy(JournalEntry correct, Instant now) {
+        var day = Stream.of(dayInTheBooks(now), accountingDate, correct.accountingDate)
+                .max(Comparator.naturalOrder())
+                .orElseThrow();
+        var reversal = new JournalEntry(
+                UUID.randomUUID(),
+                postingType,
+                sourceId,
+                revision + 1,
+                total,
+                now,
+                day,
+                correct.correlationId,
+                lines.stream().map(JournalLine::mirrored).toList());
+        var posting = new JournalEntry(
+                correct.id,
+                postingType,
+                sourceId,
+                revision + 2,
+                correct.total,
+                correct.effectiveAt,
+                day,
+                correct.correlationId,
+                correct.lines);
+        return List.of(reversal, posting);
+    }
+
+    /** The accounting day is left out: a corrected entry rightly has a later one. */
+    boolean recordsTheSameAs(JournalEntry other) {
+        return total.equals(other.total) && effectiveAt.equals(other.effectiveAt) && lines.equals(other.lines);
+    }
+
+    boolean isReversal() {
+        return revision % 2 == 0;
+    }
+
+    private static LocalDate dayInTheBooks(Instant time) {
+        return LocalDate.ofInstant(time, BOOKS);
     }
 }

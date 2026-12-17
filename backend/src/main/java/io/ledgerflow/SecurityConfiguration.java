@@ -49,9 +49,14 @@ class SecurityConfiguration {
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus", "/api/v1/ledger/trial-balance")
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/actuator/prometheus",
+                                "/api/v1/ledger/trial-balance",
+                                "/api/v1/ledger/payment-captures/{paymentId}")
                         .hasRole(OPERATOR)
-                        .requestMatchers(HttpMethod.POST, "/api/v1/payments")
+                        .requestMatchers(
+                                HttpMethod.POST, "/api/v1/payments", "/api/v1/payments/{id}/capture-entry/correct")
                         .hasRole(OPERATOR)
                         .requestMatchers(
                                 HttpMethod.GET,

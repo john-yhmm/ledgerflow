@@ -15,4 +15,8 @@ interface Payments extends Repository<Payment, UUID> {
     /** Locks the row until the end of the transaction. Must be the first read of the payment in it. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Payment> findByProviderAndProviderPaymentId(String provider, String providerPaymentId);
+
+    /** As above. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Payment> findWithLockById(UUID id);
 }

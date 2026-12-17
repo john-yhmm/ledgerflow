@@ -3,8 +3,6 @@ package io.ledgerflow.payments;
 import io.ledgerflow.audit.AuditLog;
 import io.ledgerflow.audit.OperatorAction;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
 import java.util.UUID;
@@ -25,10 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/provider-events")
 class ProviderEventController {
 
-    record RequeueRequest(
-            @NotBlank @Pattern(regexp = "\\P{Cntrl}{1,500}", message = "must be one line of at most 500 characters")
-            String reason) {}
-
     private final Quarantine quarantine;
     private final Inbox inbox;
     private final AuditLog audit;
@@ -47,7 +41,7 @@ class ProviderEventController {
     @PostMapping(path = "/{id}/requeue", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
-    public void requeue(@PathVariable UUID id, @Valid @RequestBody RequeueRequest request, Principal operator) {
+    public void requeue(@PathVariable UUID id, @Valid @RequestBody OperatorReason request, Principal operator) {
         if (!inbox.requeue(id)) {
             throw inbox.exists(id) ? PaymentProblem.eventNotQuarantined() : PaymentProblem.eventNotFound();
         }

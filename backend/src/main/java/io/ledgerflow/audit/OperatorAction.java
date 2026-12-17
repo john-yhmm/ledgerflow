@@ -4,5 +4,6 @@ package io.ledgerflow.audit;
 public enum OperatorAction {
     PAYMENT_REGISTERED,
     PROVIDER_EVENT_REQUEUED,
-    OUTBOX_EVENT_REQUEUED
+    OUTBOX_EVENT_REQUEUED,
+    CAPTURE_ENTRY_CORRECTED
 }

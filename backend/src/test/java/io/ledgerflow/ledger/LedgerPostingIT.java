@@ -10,6 +10,8 @@ import io.ledgerflow.shared.Money;
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
+import io.ledgerflow.testing.TestDatabase;
+import io.ledgerflow.testing.TestDatabase.Role;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -104,6 +106,7 @@ class LedgerPostingIT extends DatabaseTest {
                 good.id(),
                 good.postingType(),
                 good.sourceId(),
+                good.revision(),
                 good.total(),
                 good.effectiveAt(),
                 good.accountingDate(),
@@ -169,6 +172,85 @@ class LedgerPostingIT extends DatabaseTest {
 
         assertThat(second).succeedsWithin(Duration.ofSeconds(5));
         expectCapturesWithoutPayments(100_000);
+    }
+
+    @Test
+    void a_reversal_that_is_no_mirror_fails_inside_the_posting_call_and_not_only_at_commit() {
+        var capture = capture(100_000);
+        transaction.executeWithoutResult(status -> ledger.postPaymentCapture(capture));
+        var again = JournalEntry.of(capture);
+        var bad = new JournalEntry(
+                again.id(),
+                again.postingType(),
+                again.sourceId(),
+                2,
+                again.total(),
+                again.effectiveAt(),
+                again.accountingDate(),
+                again.correlationId(),
+                again.lines());
+        var returned = new AtomicBoolean();
+
+        var rejection = Rejection.of(() -> transaction.executeWithoutResult(status -> {
+            journal.append(bad);
+            returned.set(true);
+        }));
+
+        assertThat(rejection).isEqualTo(new Rejection(CHECK_VIOLATION, "journal_entry_reversal_is_mirror"));
+        assertThat(returned).isFalse();
+        expectCapturesWithoutPayments(100_000);
+    }
+
+    /** Callers hold a lock on the payment. If one forgets to, the unique key still allows only one correction. */
+    @Test
+    void of_two_simultaneous_corrections_without_a_lock_only_the_first_is_kept() throws Exception {
+        var posted = capture(1_000);
+        transaction.executeWithoutResult(status -> ledger.postPaymentCapture(posted));
+        var correct = new PaymentCapture(posted.paymentId(), Money.thb(100_000), CAPTURED_AT, UUID.randomUUID());
+        var second = new CompletableFuture<Void>();
+
+        transaction.executeWithoutResult(status -> {
+            assertThat(ledger.correctPaymentCapture(correct)).isPresent();
+            second.completeAsync(() -> {
+                transaction.executeWithoutResult(other -> ledger.correctPaymentCapture(correct));
+                return null;
+            });
+            LockWaits.awaitOneBlockedSession();
+        });
+
+        assertThatThrownBy(second::join)
+                .isInstanceOf(CompletionException.class)
+                .satisfies(failure -> assertThat(Rejection.from(failure))
+                        .isEqualTo(new Rejection(UNIQUE_VIOLATION, "journal_entry_one_per_fact")));
+        expectCapturesWithoutPayments(100_000);
+        expectCorrections(1);
+    }
+
+    @Test
+    void correcting_without_a_transaction_is_refused() {
+        assertThatExceptionOfType(IllegalTransactionStateException.class)
+                .isThrownBy(() -> ledger.correctPaymentCapture(capture(100_000)));
+    }
+
+    /** The application always posts both entries together. Something else must have written this history. */
+    @Test
+    void a_capture_without_a_current_entry_is_not_corrected() throws Exception {
+        var capture = capture(100_000);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> ledger.correctPaymentCapture(capture)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no current entry");
+
+        transaction.executeWithoutResult(status -> ledger.postPaymentCapture(capture));
+        try (var connection = TestDatabase.connect(Role.APP)) {
+            connection.setAutoCommit(false);
+            new JournalRows(connection).reversal(100_000, capture.paymentId(), 2);
+            connection.commit();
+        }
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> ledger.correctPaymentCapture(capture)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no current entry");
+        expectCapturesWithoutPayments();
+        expectCorrections(1);
     }
 
     private static PaymentCapture capture(long satang) {

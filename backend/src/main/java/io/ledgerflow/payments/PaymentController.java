@@ -9,6 +9,7 @@ import java.net.URI;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -59,10 +61,12 @@ class PaymentController {
     }
 
     private final PaymentRegistration registration;
+    private final CaptureCorrection correction;
     private final Payments payments;
 
-    PaymentController(PaymentRegistration registration, Payments payments) {
+    PaymentController(PaymentRegistration registration, CaptureCorrection correction, Payments payments) {
         this.registration = registration;
+        this.correction = correction;
         this.payments = payments;
     }
 
@@ -81,5 +85,11 @@ class PaymentController {
     @GetMapping("/{id}")
     PaymentView find(@PathVariable UUID id) {
         return payments.findById(id).map(PaymentView::of).orElseThrow(PaymentProblem::notFound);
+    }
+
+    @PostMapping(path = "/{id}/capture-entry/correct", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void correctCaptureEntry(@PathVariable UUID id, @Valid @RequestBody OperatorReason request, Principal operator) {
+        correction.correct(id, request.reason(), operator.getName());
     }
 }

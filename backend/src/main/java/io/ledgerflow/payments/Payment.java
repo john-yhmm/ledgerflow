@@ -1,5 +1,6 @@
 package io.ledgerflow.payments;
 
+import io.ledgerflow.ledger.PaymentCapture;
 import io.ledgerflow.payments.ProviderReport.Authorized;
 import io.ledgerflow.payments.ProviderReport.Captured;
 import io.ledgerflow.payments.ProviderReport.Failed;
@@ -108,6 +109,11 @@ class Payment {
         }
         status = reported;
         return Outcome.CHANGED;
+    }
+
+    /** What the ledger has to know. Posting and correcting use the same facts, or a correction would invent a difference. */
+    PaymentCapture asCapture(UUID correlationId) {
+        return new PaymentCapture(id, expectedAmount(), capturedAt, correlationId);
     }
 
     UUID id() {

@@ -1,7 +1,6 @@
 package io.ledgerflow.payments;
 
 import io.ledgerflow.ledger.Ledger;
-import io.ledgerflow.ledger.PaymentCapture;
 import io.ledgerflow.messaging.CapturedPayment;
 import io.ledgerflow.messaging.Outbox;
 import io.ledgerflow.payments.EventReader.Understood;
@@ -71,8 +70,7 @@ class EventProcessor {
 
     /** CAPTURED is the highest rank, so a payment gets here once. */
     private void recordCapture(Claim claim, Payment payment) {
-        ledger.postPaymentCapture(new PaymentCapture(
-                payment.id(), payment.expectedAmount(), payment.capturedAt(), claim.correlationId()));
+        ledger.postPaymentCapture(payment.asCapture(claim.correlationId()));
         outbox.announce(new CapturedPayment(
                 payment.id(),
                 payment.orderReference(),

@@ -23,6 +23,19 @@ final class PaymentProblem extends ErrorResponseException {
         return new PaymentProblem(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "There is no such payment.", null);
     }
 
+    static PaymentProblem notCaptured() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT, "PAYMENT_NOT_CAPTURED", "Only a captured payment has an entry.", null);
+    }
+
+    static PaymentProblem entryAlreadyCorrect() {
+        return new PaymentProblem(
+                HttpStatus.CONFLICT,
+                "ENTRY_ALREADY_CORRECT",
+                "The entry says what the posting rules say. Nothing was posted.",
+                null);
+    }
+
     static PaymentProblem eventNotFound() {
         return new PaymentProblem(HttpStatus.NOT_FOUND, "EVENT_NOT_FOUND", "There is no such event.", null);
     }
