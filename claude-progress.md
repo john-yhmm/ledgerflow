@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `feat/ledger-reversals`, local only. `main` is pushed up to `3496607`. |
+| Branch | `main`, with LF-011 merged on 2026-12-17. `git status` shows whether it has been pushed. |
 | Features passing | 11 of 25 (LF-001 to LF-011) |
 | Application | First milestone (webhook to ledger to signed notification), and correction of wrong entries |
-| CI | Green for `main` at `3496607`. Has not seen this branch. |
-| Next task | Merge this branch (owner), then LF-012 (suspense account) |
+| CI | Last checked: green at `3496607`, before LF-011. Check it again after the push. |
+| Next task | LF-012 (suspense account) |
 
 ### Open questions for the owner
 
@@ -35,6 +35,7 @@ Newest first. Only results that were produced by running something are listed as
 - `POST /api/v1/payments/{id}/capture-entry/correct` and `GET /api/v1/ledger/payment-captures/{paymentId}`.
 - Four read-only reviewers. No blocker. Three of them found that the mirror check could be run too early; fixed in `V12`. Details: [note 0007](docs/engineering-notes/0007-corrections.md), [ADR 0012](docs/architecture/adr/0012-number-the-entries-of-a-fact.md).
 - Four acceptance steps added to LF-011. The three original ones are unchanged.
+- Merged into `main` by the owner's decision.
 
 **Changed tests**
 - `LedgerOracle` looks at the current entry of a payment. A test must declare its corrections; the default is none.
