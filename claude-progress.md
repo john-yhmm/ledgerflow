@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `feat/suspense-account`, local only. `main` is pushed up to `59c6b87`. |
+| Branch | `main`, with LF-012 merged on 2026-12-17. `git status` shows whether it has been pushed. |
 | Features passing | 12 of 25 (LF-001 to LF-012) |
 | Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, and the suspense account |
-| CI | Green for `main` at `59c6b87`, with LF-011: [run 50022748514](https://github.com/john-yhmm/ledgerflow/actions/runs/50022748514). Has not seen this branch. |
-| Next task | Merge this branch (owner), then LF-025 (closing a quarantined event) |
+| CI | Green for `main` at `59c6b87`, with LF-011: [run 50022748514](https://github.com/john-yhmm/ledgerflow/actions/runs/50022748514). Check it again after LF-012 is pushed. |
+| Next task | LF-025 (closing a quarantined event) |
 
 ### Open questions for the owner
 
@@ -36,6 +36,7 @@ Newest first. Only results that were produced by running something are listed as
 - `V13` to `V16`: account 2900, unmatched captures, captured amount beside the registered one, decisions that are made once.
 - Captures that fit no payment are booked in the transaction of their quarantine, once per capture, and released when they are matched.
 - `POST /api/v1/provider-events/{id}/accept`. The quarantine list shows what is in suspense and the registered amount.
+- Merged into `main` by the owner's decision.
 - Four read-only reviewers. No blocker. Three of them found that an impossible time was treated like a missing one. Details: [note 0008](docs/engineering-notes/0008-suspense.md), [ADR 0013](docs/architecture/adr/0013-book-unmatched-captures-to-suspense.md).
 
 **Decided by the owner with the plan**
