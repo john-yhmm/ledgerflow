@@ -30,7 +30,7 @@ Always use `backend/mvnw`, never a global `mvn`: the build needs JDK 25.
 ```
 backend/src/main/java/io/ledgerflow/
   payments/   payment, state machine, webhook endpoint, inbox and its worker
-  ledger/     accounts, posting rules, journal, trial balance
+  ledger/     accounts, posting rules, journal, corrections, trial balance
   messaging/  outbox, relay, signed notifications
   audit/      operator actions
   shared/     value types that two modules need
@@ -116,3 +116,4 @@ Path-specific rules load from `.claude/rules/`.
 | Threats, who may call what | `docs/security/` |
 | Test rules, failure catalogue | `docs/testing/strategy.md` |
 | Running locally | `docs/operations/local-development.md` |
+| Operating it: quarantine, wrong entries, failures | `docs/operations/runbook.md` |

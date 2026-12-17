@@ -23,6 +23,8 @@ It checks the tools, writes `.env` with generated secrets, starts PostgreSQL, ru
 | One database test class | `cd backend && ./mvnw verify -Dit.test=DatabaseRolesIT` |
 | Format the code | `cd backend && ./mvnw spotless:apply` |
 | Call the operator API | `./scripts/api.sh GET /api/v1/ledger/trial-balance` |
+| See what was posted for a payment | `./scripts/api.sh GET /api/v1/ledger/payment-captures/PAYMENT_ID` |
+| Correct a wrong entry | See the [runbook](runbook.md#a-ledger-entry-is-wrong) |
 | Play a provider or a merchant | `./scripts/simulator.sh help` |
 | Stop PostgreSQL, keep the data | `docker compose stop` |
 | Delete the local database | `docker compose down --volumes` |

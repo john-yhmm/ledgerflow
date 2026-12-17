@@ -26,4 +26,4 @@
 | Posted time | When we wrote the entry, according to the database clock. |
 | Accounting date | The calendar day in Bangkok on which the entry counts. For a correction, the day it is made. |
 | Trial balance | Total debits and credits per account. The two grand totals must be equal. |
-| Correlation id | An id we create for each stored webhook and copy to everything it causes. |
+| Correlation id | An id we create for each stored webhook, and for each correction, and copy to everything it causes. |

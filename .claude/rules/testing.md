@@ -14,7 +14,7 @@ paths:
 - Connect as `ledgerflow_app`. Use the owner or superuser connection only where the test says why.
 - A rejection test checks SQLSTATE and constraint name, and has a valid twin that succeeds.
 - Force races: hold the lock, wait until `pg_stat_activity` shows the other session waiting, release. No `Thread.sleep` as synchronisation.
-- Declare the expected captures as literal amounts. `LedgerOracle` compares them after each test.
+- Declare the expected captures as literal amounts, and the number of corrections if there are any. `LedgerOracle` compares them after each test.
 - Do not compute the expected value with the code under test.
 - For each protection: remove it, see the test fail, restore it, record it in the engineering note.
 - Never weaken a test, raise a timeout or add a retry to get a pass without explaining the cause.

@@ -11,10 +11,10 @@ Read first: `docs/domain/accounting-model.md`, `docs/domain/domain-model.md`, th
 Check:
 1. **Postings.** Follow a concrete amount through every entry. Are the sides right for the account type? What does each balance mean afterwards?
 2. **Balance.** Can any path store an entry with missing lines, unequal sides, a wrong total or mixed currencies? Read the trigger, including its handling of NULL.
-3. **Duplicates and gaps.** Can one business fact be posted twice, or not at all?
+3. **Duplicates and gaps.** Can one business fact be posted twice, or not at all? Can a correction leave two current entries, or none?
 4. **Immutability.** Which role could still change a posted row, and how?
 5. **Arithmetic.** Floating point, overflow, unit mistakes, rounding more than once, lost remainders.
-6. **Dates.** Is the accounting date the Bangkok day of the event?
+6. **Dates.** Is the accounting date of a first posting the Bangkok day of the event, and that of a correction the day it was made?
 7. **Invisible money.** Amounts the provider reported that appear neither in the ledger nor in a list an operator sees.
 8. **Claims.** Accounting, tax or compliance statements without a source.
 

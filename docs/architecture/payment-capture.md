@@ -76,7 +76,7 @@ A connection can also die without notice, for example when a firewall drops it. 
 
 1. **Delivery.** The inbox is unique on provider, webhook id and body hash.
 2. **Business.** A second webhook id for the same capture passes layer 1. The payment row lock and the state machine stop it.
-3. **Backstop.** One first capture entry per payment is a unique constraint. Later revisions are corrections, and only an operator can ask for them. Reaching it means layers 1 and 2 have a bug, so the event is quarantined as `DATABASE_REJECTED`, an error is logged, and it is never ignored.
+3. **Backstop.** One first capture entry per payment is a unique constraint. Reaching it means layers 1 and 2 have a bug, so the event is quarantined as `DATABASE_REJECTED`, an error is logged, and it is never ignored. Only a correction, which an operator asks for, adds further entries: see [ADR 0012](adr/0012-number-the-entries-of-a-fact.md).
 
 The body hash is in the first key on purpose. If a provider reuses an id for different content, both versions are kept and evaluated. Without it, the second would get a 200 and vanish.
 

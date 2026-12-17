@@ -18,7 +18,7 @@ Newest first. Only results that were produced by running something are listed as
 - **Permissions:** `.claude/settings.json` allows `git diff *` and `git log *`. `git diff --no-index` can show any file, also `.env`.
 - **Licence:** the repository is public without one, which means all rights reserved.
 - **`paymentVersion`** in the notification has no use until there is a second kind of event.
-- **Day of a correction:** it counts on the day it is made, also across a month or year end. Assumed, not reviewed by an accountant.
+- **Day of a correction:** it counts on the day it is made, also across a month or year end. Approved by the owner with the plan for LF-011, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
 
 ### Known problems

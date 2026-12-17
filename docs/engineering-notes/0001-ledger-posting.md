@@ -1,6 +1,6 @@
 # 0001. Ledger posting and the balance trigger
 
-2026-12-17. Feature LF-002. Status: implemented and tested.
+2026-12-17. Feature LF-002. Status: implemented and tested. Changed by LF-011: the unique key also contains a revision, so that a wrong entry can be reversed and posted again. See [note 0007](0007-corrections.md).
 
 ## Problem
 
