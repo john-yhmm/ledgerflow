@@ -67,6 +67,7 @@ class SecurityConfiguration {
                                 "/api/v1/payments/{id}",
                                 "/api/v1/sellers/{id}",
                                 "/api/v1/orders/{id}",
+                                "/api/v1/orders",
                                 "/api/v1/provider-events",
                                 "/api/v1/outbox-events")
                         .hasRole(OPERATOR)

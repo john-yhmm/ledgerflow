@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -58,6 +59,11 @@ class OrderController {
     @GetMapping("/{id}")
     Order find(@PathVariable UUID id) {
         return orders.find(id).orElseThrow(OrderProblem::notFound);
+    }
+
+    @GetMapping(params = "orderReference")
+    Order findByReference(@RequestParam @Pattern(regexp = REFERENCE) String orderReference) {
+        return orders.findByReference(orderReference).orElseThrow(OrderProblem::notFound);
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)

@@ -32,14 +32,23 @@ class Orders {
         this.database = database;
     }
 
-    /** One statement, so order and items come from one moment. */
     Optional<Order> find(UUID id) {
+        return find("o.id = ?", id);
+    }
+
+    /** After a lost answer, the reference is what the operator still knows. */
+    Optional<Order> findByReference(String orderReference) {
+        return find("o.order_reference = ?", orderReference);
+    }
+
+    /** One statement, so order and items come from one moment. */
+    private Optional<Order> find(String condition, Object value) {
         return database.sql("""
                         SELECT o.id, o.order_reference, o.payment_id, o.total_minor, o.currency, o.created_at,
                                i.line_no, i.seller_id, i.description, i.quantity, i.unit_price_minor, i.amount_minor
                         FROM orders.customer_order o JOIN orders.order_item i ON i.order_id = o.id
-                        WHERE o.id = ?
-                        ORDER BY i.line_no""").param(id).query((ResultSet rows) -> {
+                        WHERE %s
+                        ORDER BY i.line_no""".formatted(condition)).param(value).query((ResultSet rows) -> {
             Order order = null;
             var items = new ArrayList<OrderItem>();
             while (rows.next()) {

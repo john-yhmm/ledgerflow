@@ -21,7 +21,7 @@ final class OrderProblem extends ErrorResponseException {
 
     static OrderProblem sellerInOrderNotFound() {
         return new OrderProblem(
-                HttpStatus.CONFLICT, "SELLER_NOT_FOUND", "An item names a seller that does not exist.", null);
+                HttpStatus.CONFLICT, "ORDER_SELLER_NOT_FOUND", "An item names a seller that does not exist.", null);
     }
 
     static OrderProblem alreadyExists() {
