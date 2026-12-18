@@ -729,10 +729,77 @@
       "acceptance": [
         {
           "step": "An order with items from several sellers has one expected payment for its total",
-          "proof": []
+          "proof": [
+            "OrderCreationIT#an_order_with_items_from_several_sellers_has_one_payment_for_its_total",
+            "OrderCreationIT#an_order_is_read_back_with_its_items_and_payment",
+            "PaymentOfAnOrderIT#the_payment_of_an_order_is_captured_by_its_webhook"
+          ]
+        },
+        {
+          "step": "The database refuses an order whose items, total and payment disagree, or that takes over another payment, also through direct SQL; nobody, not even the owner, can change an order or its items",
+          "proof": [
+            "OrderConstraintsIT#an_order_whose_items_add_up_to_its_payment_is_accepted",
+            "OrderConstraintsIT#items_that_do_not_add_up_to_the_total_are_refused",
+            "OrderConstraintsIT#an_order_without_items_is_refused",
+            "OrderConstraintsIT#an_order_that_does_not_match_its_payment_is_refused",
+            "OrderConstraintsIT#an_order_cannot_take_over_another_payment",
+            "OrderConstraintsIT#an_item_must_cost_its_quantity_times_its_price",
+            "OrderConstraintsIT#an_item_beyond_64_bits_is_refused_by_its_own_check",
+            "OrderConstraintsIT#each_item_is_checked_on_its_own",
+            "OrderConstraintsIT#an_item_added_after_an_early_check_is_checked_again",
+            "OrderConstraintsIT#an_item_cannot_be_added_to_an_order_later",
+            "OrderConstraintsIT#an_order_names_a_payment_and_sellers_that_exist",
+            "OrderConstraintsIT#the_application_cannot_change_or_delete_anything",
+            "OrderConstraintsIT#the_owner_cannot_change_an_order_either"
+          ]
+        },
+        {
+          "step": "The order, its items, its payment and both audit rows commit in one transaction, or nothing is stored",
+          "proof": [
+            "OrderCreationIT#the_order_and_its_payment_are_one_transaction_and_both_are_audited",
+            "OrderCreationIT#without_an_audit_row_there_is_neither_order_nor_payment",
+            "OrderCreationIT#if_the_commit_fails_nothing_is_stored_and_the_order_can_be_created_again",
+            "OrderCreationIT#an_unknown_seller_stores_nothing",
+            "OrderCreationIT#an_unknown_provider_stores_nothing",
+            "PaymentOfAnOrderIT#a_payment_is_expected_only_within_the_callers_transaction"
+          ]
+        },
+        {
+          "step": "Of two orders with the same reference or the same payment, also at the same moment, exactly one is created with one payment",
+          "proof": [
+            "OrderCreationIT#of_two_orders_with_the_same_reference_or_payment_at_once_one_is_created",
+            "OrderConstraintsIT#an_order_reference_is_used_once",
+            "OrderConstraintsIT#a_payment_belongs_to_one_order_only"
+          ]
+        },
+        {
+          "step": "Limits: 1 to 100 items, amounts within 64 bits, readable one-line text, request bodies up to 256 KiB, operator only",
+          "proof": [
+            "OrderCreationIT#an_order_can_have_a_hundred_items",
+            "OrderCreationIT#an_order_has_at_most_a_hundred_items",
+            "OrderCreationIT#an_amount_beyond_64_bits_is_refused",
+            "OrderCreationIT#unclear_or_impossible_input_stores_nothing",
+            "OrderCreationIT#a_changed_order_that_is_still_valid_is_created",
+            "OrderCreationIT#an_unknown_order_is_not_found",
+            "OrderCreationIT#orders_are_refused_without_credentials",
+            "OperatorRequestLimitIT#a_body_over_the_limit_is_refused_before_it_is_read",
+            "OperatorRequestLimitIT#a_body_up_to_the_limit_is_read",
+            "OperatorRequestLimitIT#a_body_sent_in_chunks_stops_at_the_limit",
+            "OperatorRequestLimitIT#without_credentials_the_size_does_not_matter"
+          ]
+        },
+        {
+          "step": "Sellers are registered with a readable name, audited, and can be read back",
+          "proof": [
+            "SellerRegistrationIT#a_seller_is_registered_audited_and_can_be_read_back",
+            "SellerRegistrationIT#a_name_that_cannot_be_read_is_refused",
+            "SellerRegistrationIT#a_name_has_at_most_200_characters",
+            "SellerRegistrationIT#an_unknown_seller_is_not_found",
+            "SellerRegistrationIT#sellers_are_refused_without_credentials"
+          ]
         }
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "LF-014",
@@ -754,6 +821,10 @@
         },
         {
           "step": "Rates come from configuration and have a start date",
+          "proof": []
+        },
+        {
+          "step": "Decided by the owner on 2026-12-18: an order is fulfilled only if its payment was captured at exactly the order total; other orders stay visible and are settled through refunds",
           "proof": []
         }
       ],

@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `main`, with LF-025 merged on 2026-12-18. `git status` shows whether it has been pushed. |
-| Features passing | 13 of 25 (LF-001 to LF-012, LF-025) |
-| Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, and closing quarantined events |
+| Branch | `feat/orders` with LF-013, not merged. `main` has the reason fix on top of LF-025; `git status` shows whether it has been pushed. |
+| Features passing | 14 of 25 (LF-001 to LF-013, LF-025), counting LF-013 on its branch |
+| Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, closing quarantined events, and sellers and orders |
 | CI | Green for `main` at `dbf7efd`, with LF-025: [run 50242798029](https://github.com/john-yhmm/ledgerflow/actions/runs/50242798029). |
-| Next task | LF-013 (orders, items, sellers) |
+| Next task | Merge LF-013 after the owner's approval; then LF-014 (fulfilment) |
 
 ### Open questions for the owner
 
@@ -21,6 +21,7 @@ Newest first. Only results that were produced by running something are listed as
 - **Day of a correction:** it counts on the day it is made, also across a month or year end. Approved by the owner with the plan for LF-011, not reviewed by an accountant.
 - **Day of a release from suspense:** the same rule. Approved with the plan for LF-012, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
+- **`order_reference` of a payment** is still not unique: a payment registered on its own may share the reference of an order. Recommended as it is, because F1 promises registration on its own; the merchant relies on the payment id ([ADR 0015](docs/architecture/adr/0015-orders-own-module-tied-to-one-new-payment.md)).
 - **Unread events and closing:** an event that has not been read yet does not keep money in suspense; it becomes a late report. The plan said that every waiting event counts. Recommended as it is ([ADR 0014](docs/architecture/adr/0014-close-quarantined-events.md)).
 
 ### Known problems
@@ -30,7 +31,32 @@ Newest first. Only results that were produced by running something are listed as
 - An accepted amount cannot be undone. Other currencies than THB are not booked.
 - Corrections work for one payment at a time. An entry whose only mistake is its accounting day cannot be corrected.
 - When the database is slow or refuses a lock, operator endpoints answer with a plain 500 without a stable code. Only the webhook endpoint answers 503.
+- An order's payment can be accepted at another amount than the order total. The books are right; LF-014 must fulfil only orders captured at exactly their total (decided by the owner on 2026-12-18, written into LF-014's acceptance steps).
+- Orders cannot be changed, cancelled or listed. Sellers have only a name, and nothing checks which seller an item is attributed to.
 - Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-18: orders, items and sellers (LF-013)
+
+**Done**
+- New module `orders`, which may call `payments`, `audit` and `shared`. `payments` has its first public API, `ExpectedPayments`, which works only inside the caller's transaction.
+- `V19`: schema `orders` with sellers, orders and items; a deferred check that an order adds up to its items and to its payment; read and insert only for the application. `V20`, from the review: the payment must have the order's reference and still be PENDING; triggers refuse changes to orders and items, also by the owner.
+- `POST` and `GET /api/v1/sellers`, `POST /api/v1/orders`, `GET /api/v1/orders/{id}` and `?orderReference=`. Creating an order registers its payment for the total, with both audit rows, in one transaction.
+- Operator request bodies are limited to 256 KiB (`OperatorRequestLimit`).
+- Four read-only reviewers, no blocker. Details: [note 0010](docs/engineering-notes/0010-orders.md), [ADR 0015](docs/architecture/adr/0015-orders-own-module-tied-to-one-new-payment.md).
+
+**Decided by the owner**
+- With the plan: a module of its own; one order, one payment; `POST /api/v1/payments` stays; orders never change.
+- After the review: an order's payment may still be accepted at another amount. LF-014 fulfils only orders captured at exactly their total. Added to LF-014's acceptance steps.
+
+**Different from the plan**
+- `V20`, the size limit and the lookup by reference were not planned. The review found them.
+- The plan said orders need no trigger against changes, because the application cannot make any. The owner could, so they have triggers now.
+- The foreign key and the trigger read across schemas, which the overview forbade. ADR 0015 records the exception.
+
+**Ran**
+- `./scripts/verify.sh full` at `ecaec8c`: FULL PASS, 177 unit tests and 642 database tests.
+- Removal checks in throwaway copies: round 1, 28 changes, 24 noticed (one change of mine removed nothing, the other three were gaps in the tests and are closed); round 2, after the review, 17 of 17 noticed.
+- In a throwaway copy: a database used on `main` upgraded from `V18` to `V20` with unchanged balances; an order of 1,300.00 from two sellers created through the API, its capture sent twice by the simulator, captured once, 2100 up by 1,300.00, debits equal to credits, no error in the log. The copy and its database were removed afterwards.
 
 ## 2026-12-18: reasons that look empty (fix)
 
