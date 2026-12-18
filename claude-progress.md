@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `feat/close-events` with LF-025, not merged. `main` has LF-012. |
+| Branch | `main`, with LF-025 merged on 2026-12-18. `git status` shows whether it has been pushed. |
 | Features passing | 13 of 25 (LF-001 to LF-012, LF-025) |
 | Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, and closing quarantined events |
-| CI | Green for `main` at `2521a16`, with LF-012: [run 50051954073](https://github.com/john-yhmm/ledgerflow/actions/runs/50051954073). The branch has not been pushed. |
-| Next task | Merge LF-025 after the owner's decision, then LF-013 (orders, items, sellers) |
+| CI | Green for `main` at `2521a16`, with LF-012: [run 50051954073](https://github.com/john-yhmm/ledgerflow/actions/runs/50051954073). Check it again after LF-025 is pushed. |
+| Next task | LF-013 (orders, items, sellers) |
 
 ### Open questions for the owner
 
@@ -39,6 +39,7 @@ Newest first. Only results that were produced by running something are listed as
 - `V17`: status `CLOSED`, final, with the reason of the quarantine, and the audit action. `V18`: closing only from QUARANTINED, and a partial index on open events.
 - `POST /api/v1/provider-events/{id}/close`, reason and repeated amount. The money leaves suspense with the last open event about the capture, reversed on the day of closing. Late reports of a closed capture are marked `captureClosed` and not booked again; captured after all, they count on the day they are posted.
 - The test checker requires an open event for money in suspense, and a captured payment or an audited closing for money that left it.
+- Merged into `main` by the owner's decision.
 - Four read-only reviewers, no blocker. Details: [note 0009](docs/engineering-notes/0009-closing.md), [ADR 0014](docs/architecture/adr/0014-close-quarantined-events.md).
 
 **Decided by the owner with the plan**
