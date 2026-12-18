@@ -229,18 +229,70 @@ class LedgerOracleIT extends DatabaseTest {
 
     @ParameterizedTest
     @CsvSource({
-        "CLOSED, PROVIDER_EVENT_CLOSED, true",
-        "CLOSED, PROVIDER_EVENT_REQUEUED, false",
-        "IGNORED, PROVIDER_EVENT_CLOSED, false"
+        "CLOSED, PROVIDER_EVENT_CLOSED, 90000, true",
+        "CLOSED, PROVIDER_EVENT_REQUEUED, 90000, false",
+        "IGNORED, PROVIDER_EVENT_CLOSED, 90000, false",
+        "CLOSED, PROVIDER_EVENT_CLOSED, 1, false"
     })
-    void money_leaves_suspense_only_for_a_reason(String status, String action, boolean accepted) throws SQLException {
+    void money_leaves_suspense_only_for_a_reason(String status, String action, long reported, boolean accepted)
+            throws SQLException {
         storeSuspense();
         run("DELETE FROM ledger.journal_entry WHERE posting_type = 'UNMATCHED_CAPTURE'");
+        run("UPDATE payments.provider_event SET reported_amount_minor = " + reported);
         run("UPDATE payments.unmatched_capture SET released_at = now()");
         run("UPDATE payments.provider_event SET status = '%s'".formatted(status));
         run("""
                 INSERT INTO audit.operator_action (operator, action, subject_id, reason)
                 SELECT 'operator', '%s', id, 'x' FROM payments.provider_event""".formatted(action));
+
+        if (accepted) {
+            assertThatCode(() -> LedgerOracle.checkSuspense(superuser)).doesNotThrowAnyException();
+        } else {
+            assertThatThrownBy(() -> LedgerOracle.checkSuspense(superuser)).hasMessageContaining("money that left");
+        }
+    }
+
+    /** Its money was in suspense and was closed before the payment was captured. It counts on the day it was posted. */
+    @ParameterizedTest
+    @CsvSource({"2026-12-05, true", "2026-12-06, true", "2026-12-01, false", "2026-12-04, false", "2026-12-07, false"})
+    void a_capture_whose_money_was_closed_counts_on_the_day_it_is_posted(String day, boolean accepted)
+            throws SQLException {
+        storePaymentAndEvent();
+        run("""
+                INSERT INTO payments.unmatched_capture
+                    (id, provider, provider_payment_id, occurred_at, amount_minor, currency, released_at)
+                VALUES (gen_random_uuid(), 'simpay', 'pay_1', '2026-12-01T10:00+07', 100000, 'THB', now())""");
+        run("UPDATE ledger.journal_entry SET posted_at = '2026-12-05T10:00+07', accounting_date = '%s'".formatted(day));
+
+        if (accepted) {
+            assertThatCode(() -> LedgerOracle.checkPayments(superuser)).doesNotThrowAnyException();
+        } else {
+            assertThatThrownBy(() -> LedgerOracle.checkPayments(superuser))
+                    .hasMessageContaining("payments that are not");
+        }
+    }
+
+    @Test
+    void money_in_suspense_may_wait_for_an_event_that_is_tried_again() throws SQLException {
+        storeSuspense();
+        run("UPDATE payments.provider_event SET status = 'RECEIVED', reason_code = NULL, finished_at = NULL");
+        assertThatCode(() -> LedgerOracle.checkSuspense(superuser)).doesNotThrowAnyException();
+    }
+
+    /** The money of a captured payment left suspense with the capture. Another closed event explains nothing. */
+    @ParameterizedTest
+    @CsvSource({"pay_2, 90000, true", "pay_2, 1, false", "pay_3, 90000, false"})
+    void money_leaves_suspense_with_its_own_payment(String payment, long amount, boolean accepted) throws SQLException {
+        storeSuspense();
+        run("DELETE FROM ledger.journal_entry WHERE posting_type = 'UNMATCHED_CAPTURE'");
+        run("UPDATE payments.unmatched_capture SET released_at = now()");
+        run("UPDATE payments.provider_event SET status = 'PROCESSED', reason_code = NULL");
+        run("""
+                INSERT INTO payments.payment
+                    (id, provider, provider_payment_id, order_reference, amount_minor, currency, status, version,
+                     captured_at, captured_amount_minor)
+                VALUES (gen_random_uuid(), 'simpay', '%s', 'order-2', %d, 'THB', 'CAPTURED', 1, '2026-12-01T10:00+07',
+                        %d)""".formatted(payment, amount, amount));
 
         if (accepted) {
             assertThatCode(() -> LedgerOracle.checkSuspense(superuser)).doesNotThrowAnyException();

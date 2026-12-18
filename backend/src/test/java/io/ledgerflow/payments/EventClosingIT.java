@@ -6,6 +6,8 @@ import static io.ledgerflow.testing.Rejection.RESTRICT_VIOLATION;
 import static io.ledgerflow.testing.SimpayWebhook.captured;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import io.ledgerflow.testing.DatabaseTest;
 import io.ledgerflow.testing.LockWaits;
@@ -22,7 +24,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -79,6 +83,36 @@ class EventClosingIT extends DatabaseTest {
         assertThat(status("msg_3")).isEqualTo("CLOSED UNREADABLE");
     }
 
+    /** When it was closed is in the audit log. When it was quarantined would otherwise be lost. */
+    @Test
+    void a_closed_event_keeps_the_time_of_its_quarantine() {
+        quarantine("msg_1", "not json");
+        var quarantined = database.sql("SELECT finished_at::text FROM payments.provider_event")
+                .query(String.class)
+                .single();
+
+        close("msg_1", CLOSE).expectStatus().isNoContent();
+
+        assertThat(database.sql("SELECT finished_at::text FROM payments.provider_event")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(quarantined);
+    }
+
+    /** A caller that forgot the lock must not close an event that is being processed or has been. */
+    @Test
+    void only_a_quarantined_event_is_marked_closed() {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> transaction.executeWithoutResult(status -> inbox.markClosed(eventId("msg_1"))));
+
+        worker.processNext();
+        assertThat(status("msg_1")).isEqualTo("PROCESSED");
+        expectCaptures(100_000);
+    }
+
     @Test
     void closing_is_audited_in_the_same_transaction() {
         quarantine("msg_1", "not json");
@@ -98,9 +132,17 @@ class EventClosingIT extends DatabaseTest {
     void without_an_audit_row_nothing_is_closed() {
         quarantine("msg_1", "not json");
 
-        assertThat(Rejection.of(() -> closing.close(eventId("msg_1"), null, "no operator", null))
-                        .sqlState())
-                .isEqualTo(NOT_NULL_VIOLATION);
+        var refused = catchThrowableOfType(PSQLException.class, () -> {
+            try {
+                closing.close(eventId("msg_1"), null, "no operator", null);
+            } catch (RuntimeException e) {
+                throw (PSQLException) NestedExceptionUtils.getMostSpecificCause(e);
+            }
+        });
+        assertThat(refused.getSQLState()).isEqualTo(NOT_NULL_VIOLATION);
+        assertThat(refused.getServerErrorMessage().getTable() + "."
+                        + refused.getServerErrorMessage().getColumn())
+                .isEqualTo("operator_action.operator");
 
         assertThat(status("msg_1")).isEqualTo("QUARANTINED UNREADABLE");
     }
@@ -162,6 +204,28 @@ class EventClosingIT extends DatabaseTest {
     }
 
     @Test
+    void closing_accepts_only_json_and_only_by_post() {
+        quarantine("msg_1", "not json");
+
+        http.post()
+                .uri("/api/v1/provider-events/{id}/close", eventId("msg_1"))
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .contentType(MediaType.TEXT_PLAIN)
+                .body(CLOSE)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+        http.get()
+                .uri("/api/v1/provider-events/{id}/close", eventId("msg_1"))
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .exchange()
+                .expectStatus()
+                .isForbidden();
+
+        assertThat(status("msg_1")).isEqualTo("QUARANTINED UNREADABLE");
+    }
+
+    @Test
     void an_unknown_event_is_not_found() {
         post("close", UUID.randomUUID(), CLOSE)
                 .expectStatus()
@@ -179,6 +243,11 @@ class EventClosingIT extends DatabaseTest {
         worker.processNext();
 
         expectRefusal("msg_1", CLOSE_1000, "EVENT_NOT_QUARANTINED");
+        deliver("msg_2", captured("pay_1", 100_000));
+        worker.processNext();
+        assertThat(status("msg_2")).isEqualTo("IGNORED NOTHING_NEW");
+
+        expectRefusal("msg_2", CLOSE_1000, "EVENT_NOT_QUARANTINED");
 
         assertThat(status("msg_1")).isEqualTo("PROCESSED");
         expectCaptures(100_000);
@@ -216,6 +285,27 @@ class EventClosingIT extends DatabaseTest {
                 .isEqualTo(new Rejection(RESTRICT_VIOLATION, "provider_event_closed_once"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"RECEIVED", "PROCESSED"})
+    void the_database_closes_only_a_quarantined_event(String status) {
+        registerPayment("pay_1", 100_000);
+        deliver("msg_1", captured("pay_1", 100_000));
+        if (status.equals("PROCESSED")) {
+            worker.processNext();
+        }
+
+        assertThat(Rejection.of(() -> database.sql(
+                                "UPDATE payments.provider_event SET status = 'CLOSED', reason_code = 'NOTHING_NEW', "
+                                        + "finished_at = now()")
+                        .update()))
+                .isEqualTo(new Rejection(RESTRICT_VIOLATION, "provider_event_closed_from_quarantine"));
+
+        assertThat(status("msg_1")).isEqualTo(status);
+        if (status.equals("PROCESSED")) {
+            expectCaptures(100_000);
+        }
+    }
+
     @Test
     void a_closed_event_keeps_the_reason_of_its_quarantine() {
         quarantine("msg_1", "not json");
@@ -231,6 +321,7 @@ class EventClosingIT extends DatabaseTest {
         quarantine("msg_1", DOLLARS);
 
         Stream<CompletableFuture<Integer>> answers;
+        // A row lock that the application never takes itself, so that both requests wait at the same place.
         try (var blocker = TestDatabase.connect(Role.SUPERUSER)) {
             blocker.setAutoCommit(false);
             blocker.createStatement().execute("SELECT FROM payments.provider_event FOR SHARE");
@@ -268,7 +359,8 @@ class EventClosingIT extends DatabaseTest {
         close("msg_1", CLOSE_1000).expectStatus().isNoContent();
 
         assertThat(asSuperuser("""
-                        SELECT r.accounting_date = (r.posted_at AT TIME ZONE 'Asia/Bangkok')::date AS today,
+                        SELECT r.accounting_date BETWEEN (r.posted_at AT TIME ZONE 'Asia/Bangkok')::date
+                                                     AND (now() AT TIME ZONE 'Asia/Bangkok')::date AS today,
                                o.accounting_date::text AS original,
                                r.correlation_id = e.correlation_id AS same_correlation,
                                r.xmin = e.xmin AND u.xmin = e.xmin AS together, u.released_at IS NOT NULL AS released
@@ -281,6 +373,17 @@ class EventClosingIT extends DatabaseTest {
                 .satisfies(row -> assertThat(row.values()).containsExactly(true, "2026-12-01", true, true, true));
         list().expectBody().json("""
                         {"count": 0, "capturesInSuspense": [], "capturesNotInLedger": []}""");
+        expectReleases(1);
+    }
+
+    /** The provider says that it happened in 2030. The same capture always has the same time, also an impossible one. */
+    @Test
+    void a_capture_with_an_impossible_time_is_taken_out_of_suspense_as_well() {
+        quarantine("msg_1", captured("pay_1", 100_000).replace("2026-12-01", "2030-01-01"));
+        assertThat(status("msg_1")).isEqualTo("QUARANTINED TIME_IN_FUTURE");
+
+        close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+
         expectReleases(1);
     }
 
@@ -368,6 +471,24 @@ class EventClosingIT extends DatabaseTest {
                         {"events": [{"webhookId": "msg_2", "inSuspense": true}]}""");
         expectSuspense(remaining);
         expectReleases(1);
+    }
+
+    /** Suspense holds only baht. A report in dollars is never booked, so it neither holds this money nor lets it go. */
+    @Test
+    void a_report_in_another_currency_is_other_money() {
+        deliver("msg_1", captured("pay_1", 100_000));
+        quarantine("msg_2", DOLLARS);
+        list().expectBody().json("""
+                        {"capturesNotInLedger": [{"currency": "USD", "amountMinor": 100000}],
+                         "events": [{"webhookId": "msg_1", "inSuspense": true},
+                                    {"webhookId": "msg_2", "inSuspense": false, "captureClosed": false}]}""");
+
+        close("msg_2", CLOSE_1000).expectStatus().isNoContent();
+
+        list().expectBody().json("""
+                        {"capturesInSuspense": [{"currency": "THB", "amountMinor": 100000}],
+                         "events": [{"webhookId": "msg_1", "inSuspense": true}]}""");
+        expectSuspense(100_000);
     }
 
     @Test
@@ -475,9 +596,12 @@ class EventClosingIT extends DatabaseTest {
         expectSuspense(100_000);
     }
 
-    /** The other way round: the decision is made, and the late webhook does not bring the money back. */
+    /**
+     * The other way round: the decision is made, and a webhook that nobody has read yet does not bring the money back.
+     * Its content is unknown until it is read, so it cannot keep the money in suspense. It becomes a late report.
+     */
     @Test
-    void an_event_that_arrives_during_the_closing_does_not_book_the_money_again() {
+    void an_event_that_is_read_during_the_closing_does_not_book_the_money_again() {
         registerPayment("pay_1", 120_000);
         quarantine("msg_1", captured("pay_1", 100_000));
         deliver("msg_2", captured("pay_1", 100_000));
@@ -491,6 +615,8 @@ class EventClosingIT extends DatabaseTest {
 
         assertThat(second.join()).isTrue();
         assertThat(status("msg_2")).isEqualTo("QUARANTINED AMOUNT_MISMATCH");
+        list().expectBody().json("""
+                        {"events": [{"webhookId": "msg_2", "captureClosed": true}]}""");
         expectReleases(1);
     }
 
@@ -593,6 +719,7 @@ class EventClosingIT extends DatabaseTest {
     void a_closed_capture_whose_payment_is_registered_after_all_counts_today(String one, String closed) {
         quarantine("msg_1", captured("pay_1", 100_000).replace(one, closed));
         close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+        closedOnTheTenth();
         registerPayment("pay_1", 100_000);
 
         deliver("msg_2", captured("pay_1", 100_000));
@@ -609,6 +736,7 @@ class EventClosingIT extends DatabaseTest {
         registerPayment("pay_1", 120_000);
         quarantine("msg_1", captured("pay_1", 100_000));
         close("msg_1", CLOSE_1000).expectStatus().isNoContent();
+        closedOnTheTenth();
         quarantine("msg_2", captured("pay_1", 100_000));
 
         post("accept", eventId("msg_2"), CLOSE_1000).expectStatus().isNoContent();
@@ -701,8 +829,21 @@ class EventClosingIT extends DatabaseTest {
 
     private boolean captureCountsToday() {
         return database.sql("""
-                        SELECT accounting_date = (posted_at AT TIME ZONE 'Asia/Bangkok')::date
+                        SELECT accounting_date BETWEEN (posted_at AT TIME ZONE 'Asia/Bangkok')::date
+                                                   AND (now() AT TIME ZONE 'Asia/Bangkok')::date
                         FROM ledger.journal_entry WHERE posting_type = 'PAYMENT_CAPTURE'""").query(Boolean.class).single();
+    }
+
+    /**
+     * Moves the closing to another day than the capture that follows it. Otherwise a capture dated on the day of the
+     * closing would look as if it counted today.
+     */
+    private static void closedOnTheTenth() {
+        asSuperuser("""
+                SET session_replication_role = replica;
+                UPDATE ledger.journal_entry
+                SET accounting_date = '2026-12-10', posted_at = '2026-12-10T12:00+07', effective_at = '2026-12-10T12:00+07'
+                WHERE posting_type = 'UNMATCHED_CAPTURE' AND revision = 2""");
     }
 
     private long openCaptures() {
