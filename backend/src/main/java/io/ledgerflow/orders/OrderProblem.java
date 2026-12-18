@@ -15,6 +15,21 @@ final class OrderProblem extends ErrorResponseException {
         return new OrderProblem(HttpStatus.NOT_FOUND, "SELLER_NOT_FOUND", "There is no such seller.", null);
     }
 
+    static OrderProblem sellerInOrderNotFound() {
+        return new OrderProblem(
+                HttpStatus.CONFLICT, "SELLER_NOT_FOUND", "An item names a seller that does not exist.", null);
+    }
+
+    static OrderProblem alreadyExists() {
+        return new OrderProblem(
+                HttpStatus.CONFLICT, "ORDER_ALREADY_EXISTS", "An order with this reference exists already.", null);
+    }
+
+    static OrderProblem amountTooLarge() {
+        return new OrderProblem(
+                HttpStatus.BAD_REQUEST, "AMOUNT_TOO_LARGE", "An amount of this order is too large to be stored.", null);
+    }
+
     private static ProblemDetail problem(HttpStatus status, String code, String detail) {
         var problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setProperty("code", code);

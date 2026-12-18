@@ -59,7 +59,8 @@ class SecurityConfiguration {
                                 HttpMethod.POST,
                                 "/api/v1/payments",
                                 "/api/v1/payments/{id}/capture-entry/correct",
-                                "/api/v1/sellers")
+                                "/api/v1/sellers",
+                                "/api/v1/orders")
                         .hasRole(OPERATOR)
                         .requestMatchers(
                                 HttpMethod.GET,
