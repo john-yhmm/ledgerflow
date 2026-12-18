@@ -177,6 +177,7 @@ class EventClosingIT extends DatabaseTest {
                 "{\"amountMinor\": 100000}",
                 "{\"amountMinor\": 100000, \"reason\": \" \"}",
                 "{\"amountMinor\": 100000, \"reason\": \"two\\nlines\"}",
+                "{\"amountMinor\": 100000, \"reason\": \"\\u200b\"}",
                 "{\"amountMinor\": 100000.5, \"reason\": \"x\"}",
                 "{\"amountMinor\": \"100000\", \"reason\": \"x\"}"
             })

@@ -357,7 +357,14 @@ class OutboxRelayIT extends DatabaseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{}", "{\"reason\": \" \"}", "{\"reason\": \"a\\nb\"}"})
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"reason\": \" \"}",
+                "{\"reason\": \"a\\nb\"}",
+                "{\"reason\": \"\\u200b\"}",
+                "{\"reason\": \"a\\u0085b\"}"
+            })
     void a_requeue_needs_a_reason(String body) {
         useUpAllAttempts();
 

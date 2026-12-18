@@ -2,6 +2,7 @@ package io.ledgerflow.payments;
 
 import io.ledgerflow.audit.AuditLog;
 import io.ledgerflow.audit.OperatorAction;
+import io.ledgerflow.shared.ReasonText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -30,14 +31,14 @@ class ProviderEventController {
     record AcceptanceRequest(
             @NotNull Long amountMinor,
 
-            @NotBlank @Pattern(regexp = OperatorReason.FORMAT, message = OperatorReason.MESSAGE)
+            @NotBlank @Pattern(regexp = ReasonText.FORMAT, message = ReasonText.MESSAGE)
             String reason) {}
 
     /** @param amountMinor the reported amount, repeated to confirm it. Left out if the event reports none. */
     record ClosingRequest(
             Long amountMinor,
 
-            @NotBlank @Pattern(regexp = OperatorReason.FORMAT, message = OperatorReason.MESSAGE)
+            @NotBlank @Pattern(regexp = ReasonText.FORMAT, message = ReasonText.MESSAGE)
             String reason) {}
 
     private final Quarantine quarantine;

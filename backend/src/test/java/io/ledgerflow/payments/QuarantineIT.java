@@ -352,7 +352,13 @@ class QuarantineIT extends DatabaseTest {
                 "{\"reason\": null}",
                 "{\"reason\": \"\"}",
                 "{\"reason\": \"  \"}",
-                "{\"reason\": \"\\u0000\"}"
+                "{\"reason\": \"\\u0000\"}",
+                // Look empty, or show other text than is stored.
+                "{\"reason\": \"\\u200b\"}",
+                "{\"reason\": \"\\u00a0\"}",
+                "{\"reason\": \"done\\u2028really\"}",
+                "{\"reason\": \"done\\u202e\"}",
+                "{\"reason\": \"...\"}"
             })
     void a_requeue_needs_a_reason(String body) {
         quarantineOne();

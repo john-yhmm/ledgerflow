@@ -3,6 +3,7 @@ package io.ledgerflow.messaging;
 import io.ledgerflow.audit.AuditLog;
 import io.ledgerflow.audit.OperatorAction;
 import io.ledgerflow.messaging.OutboxQueue.DeadEvent;
+import io.ledgerflow.shared.ReasonText;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -30,7 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 class OutboxEventController {
 
     record RequeueRequest(
-            @NotBlank @Pattern(regexp = "\\P{Cntrl}{1,500}", message = "must be one line of at most 500 characters")
+            @NotBlank @Pattern(regexp = ReasonText.FORMAT, message = ReasonText.MESSAGE)
             String reason) {}
 
     /** @param count all dead events. The list has at most 100 of them; use {@code offset} for the next ones. */
