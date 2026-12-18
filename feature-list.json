@@ -973,22 +973,84 @@
       "acceptance": [
         {
           "step": "Closing needs a reason and writes an audit row in the same transaction",
-          "proof": []
+          "proof": [
+            "EventClosingIT#closing_is_audited_in_the_same_transaction",
+            "EventClosingIT#without_an_audit_row_nothing_is_closed",
+            "EventClosingIT#a_reason_is_required_and_the_amount_must_be_a_whole_number",
+            "EventClosingIT#if_the_commit_fails_nothing_is_saved_and_the_request_can_be_repeated",
+            "EventClosingIT#closing_is_refused_without_credentials"
+          ]
         },
         {
           "step": "A closed event leaves the list and the total, and stays stored",
-          "proof": []
+          "proof": [
+            "EventClosingIT#a_closed_event_leaves_the_list_and_all_its_totals_and_stays_stored",
+            "EventClosingIT#closing_takes_the_money_out_of_suspense_on_the_day_of_closing",
+            "EventClosingIT#a_closed_event_keeps_the_time_of_its_quarantine"
+          ]
         },
         {
           "step": "Closing an event that carries captured money asks for an explicit confirmation of its amount",
-          "proof": []
+          "proof": [
+            "EventClosingIT#the_amount_must_be_the_reported_one_or_missing_if_none_was_reported"
+          ]
         },
         {
           "step": "Closing an event whose money is in suspense also takes that money out of suspense",
-          "proof": []
+          "proof": [
+            "EventClosingIT#closing_takes_the_money_out_of_suspense_on_the_day_of_closing",
+            "EventClosingIT#closing_a_second_charge_leaves_the_first_one_in_the_books",
+            "EventClosingIT#a_capture_with_an_impossible_time_is_taken_out_of_suspense_as_well",
+            "EventClosingIT#captures_without_a_readable_payment_are_closed_one_by_one"
+          ]
+        },
+        {
+          "step": "Rules approved by the owner on 2026-12-17 with the plan: the money leaves suspense only with the last open event that reports the same capture, also when two are closed at the same moment, and never because of other money",
+          "proof": [
+            "EventClosingIT#the_money_stays_in_suspense_until_the_last_event_about_it_is_closed",
+            "EventClosingIT#an_event_that_is_being_tried_again_keeps_the_money_in_suspense",
+            "EventClosingIT#the_last_two_events_closed_at_the_same_moment_release_the_money_once",
+            "EventClosingIT#closing_one_capture_does_not_touch_another",
+            "EventClosingIT#an_event_that_is_no_capture_has_nothing_to_do_with_the_money",
+            "EventClosingIT#a_report_in_another_currency_is_other_money",
+            "EventClosingIT#the_same_payment_id_at_another_provider_is_other_money",
+            "EventClosingIT#closing_sees_an_event_that_is_quarantined_at_the_same_moment",
+            "EventClosingIT#closing_waits_for_an_acceptance_of_the_same_money"
+          ]
+        },
+        {
+          "step": "A closed event is final, and only a quarantined event can be closed",
+          "proof": [
+            "EventClosingIT#a_closed_event_is_final",
+            "EventClosingIT#the_database_never_lets_a_closed_event_change",
+            "EventClosingIT#the_database_closes_only_a_quarantined_event",
+            "EventClosingIT#only_a_quarantined_event_can_be_closed",
+            "EventClosingIT#only_a_quarantined_event_is_marked_closed",
+            "EventClosingIT#of_two_closings_at_the_same_moment_one_is_made",
+            "EventClosingIT#a_closing_waits_for_a_requeue_of_the_same_event_and_is_then_refused"
+          ]
+        },
+        {
+          "step": "A later report of a closed capture is not booked again and is marked; if its payment is captured after all, it counts on the day it is posted. An event that was not read before the closing is such a later report.",
+          "proof": [
+            "EventClosingIT#a_late_report_of_a_closed_capture_is_marked_and_not_booked",
+            "EventClosingIT#an_event_that_is_read_during_the_closing_does_not_book_the_money_again",
+            "EventClosingIT#a_report_of_other_money_is_not_marked",
+            "EventClosingIT#a_leftover_of_a_captured_payment_is_not_marked",
+            "EventClosingIT#money_that_could_not_be_booked_is_still_shown_beside_a_closed_capture",
+            "EventClosingIT#a_closed_capture_whose_payment_is_registered_after_all_counts_today",
+            "EventClosingIT#a_closed_capture_that_is_accepted_after_all_counts_today",
+            "EventClosingIT#a_capture_that_was_never_in_suspense_counts_on_its_own_day"
+          ]
+        },
+        {
+          "step": "A database with quarantined events can be upgraded",
+          "proof": [
+            "manual: 2026-12-18, throwaway database: events quarantined on the version of main (two reports of one wrong amount, a second charge, dollars), upgraded to V18, all closed through the API; 1100 went from 1,900.00 to 500.00 and 2900 from 1,400.00 to 0, the reversals counted on the day of closing, a late report was marked and not booked, and accepted afterwards it counted on that day"
+          ]
         }
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

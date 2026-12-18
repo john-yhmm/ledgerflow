@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `main`, with LF-012 merged on 2026-12-17. `git status` shows whether it has been pushed. |
-| Features passing | 12 of 25 (LF-001 to LF-012) |
-| Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, and the suspense account |
-| CI | Green for `main` at `59c6b87`, with LF-011: [run 50022748514](https://github.com/john-yhmm/ledgerflow/actions/runs/50022748514). Check it again after LF-012 is pushed. |
-| Next task | LF-025 (closing a quarantined event) |
+| Branch | `feat/close-events` with LF-025, not merged. `main` has LF-012. |
+| Features passing | 13 of 25 (LF-001 to LF-012, LF-025) |
+| Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, and closing quarantined events |
+| CI | Green for `main` at `2521a16`, with LF-012: [run 50051954073](https://github.com/john-yhmm/ledgerflow/actions/runs/50051954073). The branch has not been pushed. |
+| Next task | Merge LF-025 after the owner's decision, then LF-013 (orders, items, sellers) |
 
 ### Open questions for the owner
 
@@ -21,14 +21,42 @@ Newest first. Only results that were produced by running something are listed as
 - **Day of a correction:** it counts on the day it is made, also across a month or year end. Approved by the owner with the plan for LF-011, not reviewed by an accountant.
 - **Day of a release from suspense:** the same rule. Approved with the plan for LF-012, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
+- **Unread events and closing:** an event that has not been read yet does not keep money in suspense; it becomes a late report. The plan said that every waiting event counts. Recommended as it is ([ADR 0014](docs/architecture/adr/0014-close-quarantined-events.md)).
+- **Reasons that look empty,** such as a single zero-width space, are accepted by every operator endpoint. Recommended as a small fix of its own.
 
 ### Known problems
 
-- Money that belongs to no payment stays in suspense, and a quarantined event cannot be closed (LF-025).
+- A closing cannot be undone, and closed events are visible only in the database. Whether the provider really gave the money back is the operator's word.
+- The day of a capture after a closing is set by the application and checked by the tests, not by the database.
 - An accepted amount cannot be undone. Other currencies than THB are not booked.
 - Corrections work for one payment at a time. An entry whose only mistake is its accounting day cannot be corrected.
 - When the database is slow or refuses a lock, operator endpoints answer with a plain 500 without a stable code. Only the webhook endpoint answers 503.
 - Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-18: closing quarantined events (LF-025)
+
+**Done**
+- `V17`: status `CLOSED`, final, with the reason of the quarantine, and the audit action. `V18`: closing only from QUARANTINED, and a partial index on open events.
+- `POST /api/v1/provider-events/{id}/close`, reason and repeated amount. The money leaves suspense with the last open event about the capture, reversed on the day of closing. Late reports of a closed capture are marked `captureClosed` and not booked again; captured after all, they count on the day they are posted.
+- The test checker requires an open event for money in suspense, and a captured payment or an audited closing for money that left it.
+- Four read-only reviewers, no blocker. Details: [note 0009](docs/engineering-notes/0009-closing.md), [ADR 0014](docs/architecture/adr/0014-close-quarantined-events.md).
+
+**Decided by the owner with the plan**
+- Closing means that the provider does not owe the money; the reversal counts on the day of closing.
+- The money leaves with the last open event. Closing is final. Late reports are not booked again.
+- The amount is repeated whenever the event reports one, not only for captures.
+
+**Different from the plan**
+- An event that has not been read yet does not count as open (see open questions).
+- `V18` was not planned. The review found that each closing read the whole inbox.
+
+**Ran**
+- `./scripts/verify.sh full`: FULL PASS, 160 unit tests and 549 database tests.
+- 26 changes to the code and the migration, one at a time in a copy: 24 noticed, one (the currency comparison) noticed after a new test, one makes no difference.
+- Measured once with 1,030,000 stored webhooks: finding other open events 980 ms before `V18`, 0.4 ms after; a closing about 500 ms before, about 75 ms after.
+- In a throwaway copy: quarantined events created on the version of `main`, upgraded to `V18`, all closed through the API. 1100 went from 1,900.00 to 500.00, 2900 from 1,400.00 to 0. A late report was marked and not booked; accepted afterwards, it counted on that day. No error in the log. The copy and its database were removed afterwards.
+
+**CI for LF-012** ran green after the push: run 50051954073 for `2521a16`.
 
 ## 2026-12-17: suspense account (LF-012)
 
