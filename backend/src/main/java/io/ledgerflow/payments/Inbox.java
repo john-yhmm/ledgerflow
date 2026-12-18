@@ -251,11 +251,18 @@ class Inbox {
                         WHERE id = ?""").param(id).update();
     }
 
-    /** Keeps the reason of the quarantine. The caller holds the lock from {@link #lockQuarantined}. */
+    /**
+     * Keeps the reason and the time of the quarantine. When it was closed, and why, is in the audit log. The caller holds
+     * the lock from {@link #lockQuarantined}.
+     */
     void markClosed(UUID id) {
-        database.sql("UPDATE payments.provider_event SET status = 'CLOSED', finished_at = now() WHERE id = ?")
+        var closed = database.sql(
+                        "UPDATE payments.provider_event SET status = 'CLOSED' WHERE id = ? AND status = 'QUARANTINED'")
                 .param(id)
                 .update();
+        if (closed != 1) {
+            throw new IllegalStateException("Event " + id + " is not quarantined. The caller must hold its lock.");
+        }
     }
 
     private static Instant instant(OffsetDateTime time) {
