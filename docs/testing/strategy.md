@@ -80,6 +80,12 @@ The last check matters most. The others compare the system with itself, so they 
 | Closing and booking the same capture at once | The money is never lost or counted twice |
 | Commit of a closing fails | Nothing saved, can be repeated |
 | A closed capture reported again | Marked and not booked; if its payment is captured after all, it counts on that day |
+| Order with items from several sellers | One order, one payment for its total, two audit rows, one transaction |
+| Same order reference or payment id twice, also at once | One order and one payment, 409 for the other |
+| Unknown seller or provider, empty or 101 items, total beyond 64 bits, unreadable text | 400 or 409, nothing stored |
+| Audit row or commit of an order fails | Neither order nor payment stored; the order can be created again |
+| Order inserted by hand that does not add up, takes over another payment, or is changed later | Refused by the database with its constraint name, as the application and as the owner |
+| Operator request body larger than 256 KiB, declared or sent in chunks | 413 or 400, nothing read past the limit |
 
 ## Performance
 

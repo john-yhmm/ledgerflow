@@ -157,6 +157,42 @@ The answer never says why. The log does, in `reason`:
 
 To replace a secret without rejecting webhooks, follow the [webhook contract](../architecture/webhook-contract.md#replacing-the-providers-secret).
 
+## Create an order
+
+Register each seller once, and keep its id. Names need not be unique, so choose sellers by id:
+
+```bash
+./scripts/api.sh POST /api/v1/sellers '{"name": "Siam Tea House"}' | jq
+```
+
+Then create the order. This also registers its payment, for the total of the items:
+
+```bash
+./scripts/api.sh POST /api/v1/orders '{
+  "orderReference": "order-1001", "provider": "simpay", "providerPaymentId": "pay_1001", "currency": "THB",
+  "items": [
+    {"sellerId": "SELLER_ID", "description": "green tea", "quantity": 2, "unitPriceMinor": 25000},
+    {"sellerId": "OTHER_SELLER_ID", "description": "teapot", "quantity": 1, "unitPriceMinor": 80000}]}' | jq
+```
+
+The answer has the order's `id`, its `totalMinor` and its `paymentId`. If the answer is lost, do not send the request again blindly. Look for the order first:
+
+```bash
+./scripts/api.sh GET '/api/v1/orders?orderReference=order-1001' | jq
+```
+
+| Code | Meaning |
+|---|---|
+| `ORDER_ALREADY_EXISTS` | An order with this reference exists. Read it; it may be your own earlier request. |
+| `PAYMENT_ALREADY_REGISTERED` | The provider payment id is taken, by an order or by a payment registered on its own. Nothing was stored. |
+| `ORDER_SELLER_NOT_FOUND` | An item names a seller that does not exist. Nothing was stored. |
+| `PROVIDER_UNKNOWN`, `AMOUNT_TOO_LARGE`, 400 with `errors` | The request itself is wrong. Nothing was stored. |
+| `REQUEST_TOO_LARGE` | The body is larger than 256 KiB. An order of 100 items is far below that. |
+
+An order cannot be changed or cancelled. A wrong order needs a new order under a new reference and a new provider payment id. The wrong one stays.
+
+If the provider captures another amount than the order total and you [accept it](#accept-another-amount), the books are right, but fulfilment (LF-014, not built yet) will not handle that order: it handles only orders whose payment was captured at exactly the total. Such an order has to be settled through a refund.
+
 ## Follow one payment
 
 Each stored webhook has a correlation id. It is in the inbox row, the journal entries it caused, the outbox event and the log lines. A correction has an id of its own:

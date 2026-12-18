@@ -51,6 +51,11 @@ flowchart LR
 | Correction used to change the books | The entry is worked out from the payment; a correct entry is refused; reason and audit row in the same transaction | The running release decides what is correct. A faulty one can replace a right entry with a wrong one. |
 | Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. The password is enough to close every quarantined event and so to empty suspense for good. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
 | A reason that looks empty, or reads differently than it is stored | One rule for every operator endpoint (`ReasonText`): a letter or digit is required; control, format and line-separator characters are refused | The database checks only that a reason is not blank. Meaningless text such as "x" is still accepted. |
+| Order whose items, total and payment disagree, or that takes over another payment | Deferred trigger: total equals the items, payment expects that total, currency and reference, and was PENDING when the order was stored; one order per payment and per reference; orders and items never change | The owner role can drop the triggers. A payment registered on its own can still be captured and is not tied to any order. |
+| One order reference on several payments | Unique among orders | `POST /api/v1/payments` can still register other payments with the same reference. The merchant must rely on the payment id. |
+| Item attributed to the wrong seller, or to a seller whose name looks like another's | Names follow the text rule: format and control characters are refused; sellers are chosen by id | Letters from another script that look alike, such as a Cyrillic "а", are accepted. Nothing checks the operator's choice of seller. Before payouts: second approval, and seller identity beyond a name (LF-019). |
+| Order payment captured at another amount than the order total | An operator must accept the amount, as for any payment | The books stay right. Decided on 2026-12-18: fulfilment (LF-014) handles only orders whose payment was captured at exactly the total. |
+| Very large operator request, for example an order with a million items | 256 KiB per body, checked before Spring reads it; declared length refused with 413, a chunked body stops at the limit | Slow clients, as for webhooks |
 | Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
 | Secrets in the public repository | `.env` is ignored; `.env.example` has empty values; GitHub's secret scanning and push protection are on | Human error. Our own webhook secrets share the prefix `whsec_` with Stripe, so GitHub reports them as Stripe keys. |
 | Secrets or payloads in logs | Logs carry codes and ids; database error details are switched off | |
@@ -59,7 +64,7 @@ flowchart LR
 
 | Item | When |
 |---|---|
-| Accounts, roles, per-object authorization, tenant isolation | With sellers. One operator has nothing to be isolated from. |
+| Accounts, roles, per-object authorization, tenant isolation | With seller logins (LF-019). Sellers exist since LF-013, but cannot log in, so one operator still has nothing to be isolated from. |
 | Two-person approval for requeue, corrections, accepted amounts, closing and payouts | With payouts |
 | Rate limiting, TLS, protection from slow clients | Before any exposure beyond the local machine, at a proxy |
 | Reconciliation | After settlement |
@@ -73,4 +78,4 @@ Claude Code works on this repository. Its settings ask before a push and deny re
 
 ## Security tests
 
-Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; changes to what was captured; closing without a password, without a quarantine or without the repeated amount; changes to a closed event; reasons that look empty; refusal to start with excessive privileges.
+Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; changes to what was captured; closing without a password, without a quarantine or without the repeated amount; changes to a closed event; reasons that look empty; seller names and descriptions with control, format and lone surrogate characters; orders that do not add up or take over another payment, also through direct SQL as the application and as the owner; request bodies over the size limit, declared and chunked; refusal to start with excessive privileges.

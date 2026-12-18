@@ -61,6 +61,13 @@ It goes to a suspense account in the same transaction that quarantines the event
 An operator closes its event, and the suspense entry is reversed on that day. The money leaves only with the last open event about the capture, so tidying up a duplicate cannot remove real money. Two operators closing the last two events at once would each see the other one as open, so both decide after the same advisory lock.
 *[Note 0009](../engineering-notes/0009-closing.md)*
 
+**How do you know an order adds up?**
+The application calculates the total with exact arithmetic, but the database checks it again at commit: the items add up to the total, and the order's payment expects that total, in that currency, for that reference, and was still pending. Items are inserted after the order, so the check is deferred, and each new item queues it again: running it early and adding an item afterwards does not get around it. Two requests with one reference are decided by a unique key, and the loser's payment is rolled back with it.
+*[Note 0010](../engineering-notes/0010-orders.md)*
+
+**Why may `orders` read a table of `payments`?**
+The check needs the payment's amount, and a copy kept in step by events would be a second truth. The read goes the same way as the Java dependency, `orders` to `payments`, and `payments` never reads `orders`. It is the one exception, and it has its own ADR.
+
 **What would you do before real use?**
 TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.
 
@@ -80,6 +87,8 @@ TLS and a proxy with limits for slow clients, real accounts with roles, rate lim
 - If the registered amount was wrong, an operator can accept the captured one, but cannot undo that. A wrong entry can be corrected, one payment at a time.
 - Corrections, releases and closings of suspense count on the day they are made. That is my assumption, not an accountant's.
 - One operator with one password. No roles, no rate limit.
+- The operator decides which seller each item belongs to, and nothing checks it. Seller names that look alike are accepted.
+- An order's payment can be accepted at another amount. The books are right, but fulfilment will handle only orders captured at exactly their total.
 - Nothing has been measured: no throughput, no latency.
 - More than one application instance at the same time has not been tested.
 - VAT timing is an assumption and probably the weakest part of the accounting model.
