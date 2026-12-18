@@ -1,6 +1,6 @@
 package io.ledgerflow.orders;
 
-import static io.ledgerflow.testing.Rejection.NOT_NULL_VIOLATION;
+import static io.ledgerflow.testing.Rejection.CHECK_VIOLATION;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.ledgerflow.orders.OrderCreation.Item;
@@ -11,12 +11,9 @@ import io.ledgerflow.testing.Rejection;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,9 +24,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.RestTestClient.ResponseSpec;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Alice sells tea at THB 300.00, Bob a teapot at THB 400.00. One order, one payment for all of it. */
 class OrderCreationIT extends DatabaseTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Autowired
     OrderCreation creation;
@@ -81,11 +83,13 @@ class OrderCreationIT extends DatabaseTest {
                         UNION SELECT xmin::text FROM audit.operator_action
                             WHERE action IN ('ORDER_CREATED', 'PAYMENT_REGISTERED')""")).hasSize(1);
         assertThat(asSuperuser("""
-                        SELECT a.action || ' ' || (a.subject_id IN (o.id, o.payment_id)) AS action
+                        SELECT a.action || ' ' || a.operator || ' '
+                                   || (a.subject_id = CASE a.action WHEN 'ORDER_CREATED' THEN o.id ELSE o.payment_id END)
+                               AS action
                         FROM audit.operator_action a CROSS JOIN orders.customer_order o
                         WHERE a.action IN ('ORDER_CREATED', 'PAYMENT_REGISTERED') ORDER BY a.action"""))
                 .extracting(row -> row.get("action"))
-                .containsExactly("ORDER_CREATED true", "PAYMENT_REGISTERED true");
+                .containsExactly("ORDER_CREATED operator true", "PAYMENT_REGISTERED operator true");
     }
 
     @Test
@@ -93,7 +97,7 @@ class OrderCreationIT extends DatabaseTest {
         var body = order("order-1", "pay_1")
                 .replace(bob.toString(), UUID.randomUUID().toString());
 
-        expectProblem(create(body), HttpStatus.CONFLICT, "SELLER_NOT_FOUND");
+        expectProblem(create(body), HttpStatus.CONFLICT, "ORDER_SELLER_NOT_FOUND");
 
         expectNothingStored();
     }
@@ -108,17 +112,31 @@ class OrderCreationIT extends DatabaseTest {
         expectNothingStored();
     }
 
+    /** The order's own audit row fails, after the payment and its audit row were written. */
     @Test
-    void without_an_audit_row_there_is_neither_order_nor_payment() {
-        var order = new NewOrder("order-1", "simpay", "pay_1", List.of(new Item(alice, "tea", 2, 30_000)));
+    void without_an_audit_row_there_is_neither_order_nor_payment() throws SQLException {
+        // The application role cannot create triggers. The owner makes only this one audit row fail.
+        asOwner("""
+                CREATE FUNCTION audit.refuse_order_created() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = 'check_violation', CONSTRAINT = 'simulated'; END $$""");
+        asOwner("""
+                CREATE TRIGGER refuse_order_created BEFORE INSERT ON audit.operator_action
+                    FOR EACH ROW WHEN (NEW.action = 'ORDER_CREATED') EXECUTE FUNCTION audit.refuse_order_created()""");
+        try {
+            var order = new NewOrder("order-1", "simpay", "pay_1", List.of(new Item(alice, "tea", 2, 30_000)));
 
-        assertThat(Rejection.of(() -> creation.create(order, null)).sqlState()).isEqualTo(NOT_NULL_VIOLATION);
+            assertThat(Rejection.of(() -> creation.create(order, "operator")))
+                    .isEqualTo(new Rejection(CHECK_VIOLATION, "simulated"));
 
-        expectNothingStored();
+            expectNothingStored();
+        } finally {
+            asOwner("DROP FUNCTION audit.refuse_order_created() CASCADE");
+        }
     }
 
     @Test
     void if_the_commit_fails_nothing_is_stored_and_the_order_can_be_created_again() throws SQLException {
+        // The application role cannot create triggers. The owner makes the commit fail.
         asOwner("""
                 CREATE FUNCTION orders.fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS
                     $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$""");
@@ -173,10 +191,7 @@ class OrderCreationIT extends DatabaseTest {
 
     @Test
     void an_order_can_have_a_hundred_items() {
-        var items = String.join(", ", Collections.nCopies(100, """
-                {"sellerId": "%s", "description": "tea", "quantity": 1, "unitPriceMinor": 1000}""".formatted(alice)));
-
-        create(order("order-1", "pay_1").replaceAll("(?s)\\[.*]", Matcher.quoteReplacement("[" + items + "]")))
+        create(withItems(100))
                 .expectStatus()
                 .isCreated()
                 .expectBody()
@@ -184,40 +199,63 @@ class OrderCreationIT extends DatabaseTest {
                 .isEqualTo(100_000);
     }
 
+    /**
+     * One field of the order of Alice and Bob changed. A refusal by validation names the field; a value that cannot be
+     * read at all, or an unknown field, is refused before validation and names none.
+     */
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "\"items\": []",
-                "\"items\": null",
-                "\"quantity\": 0",
-                "\"quantity\": -1",
-                "\"quantity\": 1.5",
-                "\"quantity\": \"2\"",
-                "\"quantity\": 2147483648",
-                "\"unitPriceMinor\": 0",
-                "\"unitPriceMinor\": 30000.5",
-                "\"currency\": \"USD\"",
-                "\"description\": \"\\u200b\"",
-                "\"description\": null",
-                "\"sellerId\": \"alice\"",
-                "\"orderReference\": \"order 1\"",
-                "\"providerPaymentId\": null",
-                "\"discountMinor\": 100"
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "/items                   | []           | items",
+                "/items                   | null         | items",
+                "/items/0/quantity        | 0            | items[0].quantity",
+                "/items/0/quantity        | -1           | items[0].quantity",
+                "/items/0/quantity        | 1.5          |",
+                "/items/0/quantity        | '\"2\"'       |",
+                "/items/0/quantity        | 2147483648   |",
+                "/items/0/unitPriceMinor  | 0            | items[0].unitPriceMinor",
+                "/items/0/unitPriceMinor  | 30000.5      |",
+                "/currency                | '\"USD\"'     | currency",
+                "/items/0/description     | '\"\\u200b\"'  | items[0].description",
+                "/items/0/description     | null         | items[0].description",
+                "/items/0/description     | '\"tea\\u202e\"' | items[0].description",
+                "/items/0/sellerId        | '\"alice\"'   |",
+                "/orderReference          | '\"order 1\"' | orderReference",
+                "/providerPaymentId       | null         | providerPaymentId",
+                "/discountMinor           | 100          |"
             })
-    void unclear_or_impossible_input_stores_nothing(String change) {
-        create(changed(change)).expectStatus().isBadRequest();
+    void unclear_or_impossible_input_stores_nothing(String field, String value, String refused) {
+        var response =
+                create(changed(field, value)).expectStatus().isBadRequest().expectBody();
 
+        if (refused == null) {
+            response.jsonPath("$.errors").doesNotExist();
+        } else {
+            response.jsonPath("$.errors[*].field").isEqualTo(List.of(refused));
+        }
         expectNothingStored();
+    }
+
+    /** Proves that a changed body is still a valid order when the change is valid. */
+    @Test
+    void a_changed_order_that_is_still_valid_is_created() {
+        create(changed("/items/0/quantity", "3"))
+                .expectStatus()
+                .isCreated()
+                .expectBody()
+                .jsonPath("$.totalMinor")
+                .isEqualTo(130_000);
     }
 
     @Test
     void an_order_has_at_most_a_hundred_items() {
-        var items = String.join(", ", Collections.nCopies(101, """
-                {"sellerId": "%s", "description": "tea", "quantity": 1, "unitPriceMinor": 1000}""".formatted(alice)));
-
-        create(order("order-1", "pay_1").replaceAll("(?s)\\[.*]", Matcher.quoteReplacement("[" + items + "]")))
+        create(withItems(101))
                 .expectStatus()
-                .isBadRequest();
+                .isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors[*].field")
+                .isEqualTo(List.of("items"));
 
         expectNothingStored();
     }
@@ -239,39 +277,52 @@ class OrderCreationIT extends DatabaseTest {
         expectNothingStored();
     }
 
+    /** Two orders, so that reading the wrong one, or any one, is noticed. */
     @Test
     void an_order_is_read_back_with_its_items_and_payment() {
-        var location = create(order("order-1", "pay_1"))
+        create(order("order-1", "pay_1")).expectStatus().isCreated();
+        var location = create(order("order-2", "pay_2"))
                 .expectStatus()
                 .isCreated()
                 .returnResult()
                 .getResponseHeaders()
                 .getLocation();
+        var id = location.getPath().substring("/api/v1/orders/".length());
 
-        http.get()
-                .uri(location)
-                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
-                .exchange()
-                .expectStatus()
-                .isOk()
-                .expectBody()
-                .json("""
-                        {"orderReference": "order-1", "totalMinor": 100000, "currency": "THB",
-                         "items": [{"lineNo": 1, "sellerId": "%s", "description": "jasmine tea", "quantity": 2,
-                                    "unitPriceMinor": 30000, "amountMinor": 60000},
-                                   {"lineNo": 2, "sellerId": "%s", "description": "teapot", "quantity": 1,
-                                    "unitPriceMinor": 40000, "amountMinor": 40000}]}""".formatted(alice, bob))
-                .jsonPath("$.paymentId")
-                .isEqualTo(asSuperuser("SELECT id::text FROM payments.payment")
-                        .getFirst()
-                        .get("id"));
+        for (var uri : List.of(location.getPath(), "/api/v1/orders?orderReference=order-2")) {
+            http.get()
+                    .uri(uri)
+                    .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                    .exchange()
+                    .expectStatus()
+                    .isOk()
+                    .expectBody()
+                    .json("""
+                            {"orderReference": "order-2", "totalMinor": 100000, "currency": "THB",
+                             "items": [{"lineNo": 1, "sellerId": "%s", "description": "jasmine tea", "quantity": 2,
+                                        "unitPriceMinor": 30000, "amountMinor": 60000},
+                                       {"lineNo": 2, "sellerId": "%s", "description": "teapot", "quantity": 1,
+                                        "unitPriceMinor": 40000, "amountMinor": 40000}]}""".formatted(alice, bob))
+                    .jsonPath("$.id")
+                    .isEqualTo(id)
+                    .jsonPath("$.items[*].lineNo")
+                    .isEqualTo(List.of(1, 2))
+                    .jsonPath("$.paymentId")
+                    .isEqualTo(asSuperuser("SELECT id::text FROM payments.payment WHERE provider_payment_id = 'pay_2'")
+                            .getFirst()
+                            .get("id"));
+        }
     }
 
-    @Test
-    void an_unknown_order_is_not_found() {
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"/api/v1/orders/00000000-0000-0000-0000-000000000000", "/api/v1/orders?orderReference=order-9"})
+    void an_unknown_order_is_not_found(String uri) {
+        create(order("order-1", "pay_1")).expectStatus().isCreated();
+
         expectProblem(
                 http.get()
-                        .uri("/api/v1/orders/{id}", UUID.randomUUID())
+                        .uri(uri)
                         .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
                         .exchange(),
                 HttpStatus.NOT_FOUND,
@@ -292,19 +343,41 @@ class OrderCreationIT extends DatabaseTest {
                 .exchange()
                 .expectStatus()
                 .isUnauthorized();
+        http.get()
+                .uri("/api/v1/orders?orderReference=order-1")
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
 
         expectNothingStored();
     }
 
-    /** The order of Alice and Bob with one field changed. */
-    private String changed(String change) {
-        var name = change.substring(0, change.indexOf(':'));
-        var body = order("order-1", "pay_1");
-        if (!body.contains(name)) {
-            return body.replace("{\"orderReference\"", "{" + change + ", \"orderReference\"");
+    /** The order of Alice and Bob with the value at one JSON pointer replaced, or added if it is not there. */
+    private String changed(String pointer, String value) {
+        var order = (ObjectNode) JSON.readTree(order("order-1", "pay_1"));
+        var parent = order.at(pointer.substring(0, pointer.lastIndexOf('/')));
+        var name = pointer.substring(pointer.lastIndexOf('/') + 1);
+        var replacement = JSON.readTree(value);
+        if (parent instanceof ArrayNode array) {
+            array.set(Integer.parseInt(name), replacement);
+        } else {
+            ((ObjectNode) parent).set(name, replacement);
         }
-        return body.replaceFirst(
-                "(?s)" + Pattern.quote(name) + ": (\"[^\"]*\"|[^,}\\]]+|\\[.*])", Matcher.quoteReplacement(change));
+        return JSON.writeValueAsString(order);
+    }
+
+    /** The order of Alice and Bob with this many items of THB 10.00 from Alice. */
+    private String withItems(int count) {
+        var order = (ObjectNode) JSON.readTree(order("order-1", "pay_1"));
+        var items = order.putArray("items");
+        for (var line = 0; line < count; line++) {
+            items.addObject()
+                    .put("sellerId", alice.toString())
+                    .put("description", "tea")
+                    .put("quantity", 1)
+                    .put("unitPriceMinor", 1_000);
+        }
+        return JSON.writeValueAsString(order);
     }
 
     /** 2 × 300.00 from Alice and 1 × 400.00 from Bob. */

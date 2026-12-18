@@ -3,6 +3,7 @@ package io.ledgerflow.orders;
 import static io.ledgerflow.testing.Rejection.CHECK_VIOLATION;
 import static io.ledgerflow.testing.Rejection.FOREIGN_KEY_VIOLATION;
 import static io.ledgerflow.testing.Rejection.INSUFFICIENT_PRIVILEGE;
+import static io.ledgerflow.testing.Rejection.RESTRICT_VIOLATION;
 import static io.ledgerflow.testing.Rejection.UNIQUE_VIOLATION;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -59,6 +61,68 @@ class OrderConstraintsIT extends DatabaseTest {
         assertThat(asSuperuser("SELECT count(*) AS items FROM orders.order_item")
                         .getFirst())
                 .containsEntry("items", 2L);
+    }
+
+    /**
+     * The sum alone could hide an item that takes money away: 3 × 400.00 and −1 × 200.00 also make 1,000.00, and LF-014
+     * would pay the seller a negative amount.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "1, 3, 40000, 2, -1, 20000, order_item_quantity_positive",
+        "1, 2, 50000, 2, 1, 0, order_item_unit_price_positive",
+        "1, 1, 100000, 101, 1, 0, order_item_line_no_range"
+    })
+    void each_item_is_checked_on_its_own(
+            int line, int quantity, long price, int otherLine, int otherQuantity, long otherPrice, String constraint) {
+        var order = UUID.randomUUID();
+
+        assertThat(Rejection.of(() -> commit(app -> {
+                    order(app, order, 100_000);
+                    item(app, order, line, alice, quantity, price);
+                    item(app, order, otherLine, bob, otherQuantity, otherPrice);
+                })))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, constraint));
+    }
+
+    /** The payment of an order is new: registered for this reference, and not reported on by the provider yet. */
+    @ParameterizedTest
+    @CsvSource({
+        "order_reference = 'order-9', customer_order_matches_payment",
+        "status = 'AUTHORIZED', customer_order_payment_is_new"
+    })
+    void an_order_cannot_take_over_another_payment(String change, String constraint) {
+        asSuperuser("UPDATE payments.payment SET " + change);
+        var order = UUID.randomUUID();
+
+        assertThat(Rejection.of(() -> commit(app -> {
+                    order(app, order, 100_000, "order-pay_1");
+                    item(app, order, 1, alice, 2, 50_000);
+                })))
+                .isEqualTo(new Rejection(CHECK_VIOLATION, constraint));
+    }
+
+    /** Not even the owner changes an order, as with the ledger. */
+    @ParameterizedTest
+    @CsvSource({
+        "UPDATE orders.customer_order SET created_at = now(), customer_order_never_changes",
+        "DELETE FROM orders.order_item, order_item_never_changes",
+        "TRUNCATE orders.order_item, order_item_never_truncated",
+        "TRUNCATE orders.customer_order CASCADE, customer_order_never_truncated"
+    })
+    void the_owner_cannot_change_an_order_either(String change, String constraint) throws SQLException {
+        var order = UUID.randomUUID();
+        commit(app -> {
+            order(app, order, 100_000);
+            item(app, order, 1, alice, 2, 50_000);
+        });
+
+        assertThat(Rejection.of(() -> {
+                    try (var owner = TestDatabase.connect(Role.OWNER)) {
+                        run(owner, change);
+                    }
+                }))
+                .isEqualTo(new Rejection(RESTRICT_VIOLATION, constraint));
     }
 
     @ParameterizedTest
@@ -154,7 +218,7 @@ class OrderConstraintsIT extends DatabaseTest {
     void a_payment_belongs_to_one_order_only() throws SQLException {
         var first = UUID.randomUUID();
         commit(app -> {
-            order(app, first, 100_000, "order-1");
+            order(app, first, 100_000, "order-pay_1");
             item(app, first, 1, alice, 2, 50_000);
         });
         var second = UUID.randomUUID();
@@ -170,14 +234,14 @@ class OrderConstraintsIT extends DatabaseTest {
     void an_order_reference_is_used_once() throws SQLException {
         var first = UUID.randomUUID();
         commit(app -> {
-            order(app, first, 100_000, "order-1");
+            order(app, first, 100_000, "order-pay_1");
             item(app, first, 1, alice, 2, 50_000);
         });
         var other = registerPayment("pay_2", 100_000);
 
         assertThat(Rejection.of(() -> commit(app -> run(app, """
                         INSERT INTO orders.customer_order (id, order_reference, payment_id, total_minor, currency)
-                        VALUES (gen_random_uuid(), 'order-1', '%s', 100000, 'THB')""".formatted(other)))))
+                        VALUES (gen_random_uuid(), 'order-pay_1', '%s', 100000, 'THB')""".formatted(other)))))
                 .isEqualTo(new Rejection(UNIQUE_VIOLATION, "customer_order_one_per_reference"));
     }
 
@@ -220,8 +284,9 @@ class OrderConstraintsIT extends DatabaseTest {
                 .isEqualTo(INSUFFICIENT_PRIVILEGE);
     }
 
+    /** registerPayment names the order "order-" and the provider payment id, and an order must use the same. */
     private void order(Connection app, UUID order, long total) throws SQLException {
-        order(app, order, total, "order-" + order);
+        order(app, order, total, "order-pay_1");
     }
 
     private void order(Connection app, UUID order, long total, String reference) throws SQLException {

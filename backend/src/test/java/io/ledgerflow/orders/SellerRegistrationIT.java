@@ -46,7 +46,10 @@ class SellerRegistrationIT extends DatabaseTest {
                 "{\"name\": \"\"}",
                 "{\"name\": \" \"}",
                 "{\"name\": \"\\u200b\"}",
+                "{\"name\": \"Alice\\u200b\"}",
                 "{\"name\": \"two\\nlines\"}",
+                "{\"name\": \"nul\\u0000\"}",
+                "{\"name\": \"half\\ud800\"}",
                 "{\"name\": \"Alice\", \"commissionBasisPoints\": 0}"
             })
     void a_name_that_cannot_be_read_is_refused(String body) {
@@ -55,10 +58,16 @@ class SellerRegistrationIT extends DatabaseTest {
         assertThat(asSuperuser("SELECT 1 FROM orders.seller")).isEmpty();
     }
 
-    @Test
-    void a_name_has_at_most_200_characters() {
-        register("{\"name\": \"%s\"}".formatted("a".repeat(201))).expectStatus().isBadRequest();
-        register("{\"name\": \"%s\"}".formatted("a".repeat(200))).expectStatus().isCreated();
+    /** Characters, not bytes or UTF-16 units: a letter outside the basic plane counts once, in Java and in PostgreSQL. */
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "\uD835\uDC00"})
+    void a_name_has_at_most_200_characters(String letter) {
+        register("{\"name\": \"%s\"}".formatted(letter.repeat(201)))
+                .expectStatus()
+                .isBadRequest();
+        register("{\"name\": \"%s\"}".formatted(letter.repeat(200)))
+                .expectStatus()
+                .isCreated();
     }
 
     @Test
