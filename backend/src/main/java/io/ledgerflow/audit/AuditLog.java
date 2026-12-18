@@ -18,7 +18,8 @@ public class AuditLog {
     /**
      * Joins the caller's transaction, so the action and its record exist together or not at all.
      *
-     * @param reason may be null only for {@link OperatorAction#PAYMENT_REGISTERED}; the database checks it
+     * @param reason may be null only when something is registered or created: a payment, a seller, an order. The database
+     *     checks it.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(String operator, OperatorAction action, UUID subject, String reason) {

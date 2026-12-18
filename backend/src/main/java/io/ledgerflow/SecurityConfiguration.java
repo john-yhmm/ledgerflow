@@ -56,11 +56,15 @@ class SecurityConfiguration {
                                 "/api/v1/ledger/payment-captures/{paymentId}")
                         .hasRole(OPERATOR)
                         .requestMatchers(
-                                HttpMethod.POST, "/api/v1/payments", "/api/v1/payments/{id}/capture-entry/correct")
+                                HttpMethod.POST,
+                                "/api/v1/payments",
+                                "/api/v1/payments/{id}/capture-entry/correct",
+                                "/api/v1/sellers")
                         .hasRole(OPERATOR)
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/payments/{id}",
+                                "/api/v1/sellers/{id}",
                                 "/api/v1/provider-events",
                                 "/api/v1/outbox-events")
                         .hasRole(OPERATOR)

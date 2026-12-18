@@ -82,7 +82,7 @@ public final class TestDatabase {
                         EXECUTE (
                             SELECT 'TRUNCATE ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
                             FROM pg_tables
-                            WHERE schemaname IN ('ledger', 'payments', 'messaging', 'audit')
+                            WHERE schemaname IN ('ledger', 'payments', 'messaging', 'audit', 'orders')
                               AND tablename <> 'ledger_account');
                     END $$""");
         }

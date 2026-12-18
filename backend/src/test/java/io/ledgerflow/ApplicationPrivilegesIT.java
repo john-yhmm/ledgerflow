@@ -31,6 +31,10 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                         "messaging.outbox_event INSERT correlation_id,id,payload,subject_id,type",
                         "messaging.outbox_event UPDATE attempt_limit,attempts,finished_at,last_error,next_attempt_at,"
                                 + "status",
+                        "orders.customer_order INSERT currency,id,order_reference,payment_id,total_minor",
+                        "orders.order_item INSERT amount_minor,description,line_no,order_id,quantity,seller_id,"
+                                + "unit_price_minor",
+                        "orders.seller INSERT id,name",
                         "payments.payment INSERT amount_minor,currency,id,order_reference,provider,"
                                 + "provider_payment_id,status,version",
                         "payments.payment UPDATE captured_amount_minor,captured_at,status,version",
@@ -58,6 +62,9 @@ class ApplicationPrivilegesIT extends DatabaseTest {
                         "ledger.journal_line SELECT",
                         "ledger.ledger_account SELECT",
                         "messaging.outbox_event SELECT",
+                        "orders.customer_order SELECT",
+                        "orders.order_item SELECT",
+                        "orders.seller SELECT",
                         "payments.payment SELECT",
                         "payments.provider_event SELECT",
                         "payments.unmatched_capture SELECT");
