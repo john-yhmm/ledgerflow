@@ -29,6 +29,7 @@ Always use `backend/mvnw`, never a global `mvn`: the build needs JDK 25.
 
 ```
 backend/src/main/java/io/ledgerflow/
+  orders/     sellers, orders and their items; creating an order registers its payment
   payments/   payment, state machine, webhook endpoint, inbox and its worker, unmatched captures
   ledger/     accounts, posting rules, journal, corrections, suspense, trial balance
   messaging/  outbox, relay, signed notifications
@@ -40,7 +41,7 @@ simulator/              fake provider and merchant; shares no code with the back
 docs/                   see "Where to look"
 ```
 
-Allowed calls: `payments` to `ledger`, `messaging`, `audit`; `messaging` to `audit`; all to `shared`. Nothing else. `ModuleStructureTest` checks Java types but cannot see SQL strings.
+Allowed calls: `orders` to `payments`, `audit`; `payments` to `ledger`, `messaging`, `audit`; `messaging` to `audit`; all to `shared`. Nothing else. `ModuleStructureTest` checks Java types but cannot see SQL strings. The one SQL read across schemas is `orders` reading `payments.payment` (ADR 0015).
 
 ## Rules that are never broken
 

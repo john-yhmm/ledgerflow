@@ -4,6 +4,9 @@
 
 ```mermaid
 erDiagram
+    ORDER ||--|| PAYMENT : "is paid by"
+    ORDER ||--|{ ORDER_ITEM : has
+    SELLER ||--o{ ORDER_ITEM : sells
     PAYMENT ||--o{ PROVIDER_EVENT : "is reported on by"
     PAYMENT ||--o{ JOURNAL_ENTRY : "is captured as"
     JOURNAL_ENTRY ||--|{ JOURNAL_LINE : has
@@ -13,13 +16,18 @@ erDiagram
     UNMATCHED_CAPTURE ||--|{ JOURNAL_ENTRY : "is in suspense as"
 ```
 
+- **Seller**: a business that sells through the marketplace. Only a name for now; it cannot log in.
+- **Order**: what a customer bought, under the merchant's reference. It has 1 to 100 items, possibly from several sellers, and exactly one payment for its total. It never changes; changes after payment will be refunds.
+- **Order item**: one line of an order: seller, description, quantity, unit price, and their product.
 - **Payment**: what we expect, its current state, and what was really captured. The expected amount and currency never change after registration. The captured amount is set once.
 - **Provider event**: evidence. The stored bytes and signature never change; only the processing columns do.
 - **Journal entry**: the financial truth. Nothing about it ever changes. A wrong one is reversed and posted again, so a payment can have several, of which one is current. A suspense entry is reversed when its money is matched.
 - **Unmatched capture**: money the provider reported and that we could not match. One for each capture, however many events report it. It is in suspense until it is released.
 - **Outbox event**: an obligation to tell the merchant.
 
-The lines in the diagram are relationships between ideas. Between modules they are not foreign keys; see [schema.md](../database/schema.md).
+The lines in the diagram are relationships between ideas. Between modules they are not foreign keys, with one exception: an order names its payment. See [schema.md](../database/schema.md).
+
+A payment can exist without an order, when it is registered on its own. Such a payment is captured as usual, but fulfilment (LF-014) cannot split it among sellers.
 
 ## Payment lifecycle
 
@@ -66,5 +74,8 @@ The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only
 | I9 | What was captured is decided once, and so is a release from suspense | Triggers |
 | I10 | Captured money is in suspense or with its payment, never in both. It leaves suspense only with its payment, or when an operator closes the last open event about it. | Advisory lock, one transaction, unique key |
 | I11 | Money in suspense has an open event that asks about it | Advisory lock, the closing decides after it |
+| I12 | An order's total is the sum of its items, each item is its quantity times its price, and the order's payment expects exactly that total, in that currency, for that reference | Deferred database trigger, check constraint, unique keys |
+| I13 | An order is created only with a new payment of its own, and in the same transaction | `ExpectedPayments` requires the caller's transaction; the trigger requires a PENDING payment; one order per payment |
+| I14 | Orders and items never change | Privileges and triggers |
 
 After every database test, the test suite checks I1, I3, I4, I8, I10 and I11 with its own SQL. The others have tests of their own. See [strategy.md](../testing/strategy.md).

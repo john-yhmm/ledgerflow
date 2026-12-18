@@ -65,6 +65,10 @@ The strongest objection is: "If paying you settles the customer's debt, you owe 
 
 The 7% VAT rate is set by decree only until 30 September 2027 ([Forvis Mazars](https://www.forvismazars.com/th/en/insights/doing-business-in-thailand/tax/thailand-maintains-7-vat-rate-for-another-year), read on 2026-12-17), so any future calculation must read it from configuration.
 
+## Orders and fulfilment
+
+An order's total is fixed when it is created, and its payment expects exactly that amount (LF-013). An operator can still accept a capture of another amount for that payment. The books stay right, but 2100 then holds another amount than the order total. Decided by the owner on 2026-12-18: fulfilment (entry 2) handles only orders whose payment was captured at exactly the order total. Other orders stay visible and are settled through refunds.
+
 ## Money and rounding
 
 - Amounts are whole satang in a 64-bit integer. No floating-point number ever holds money.

@@ -16,6 +16,8 @@ flowchart LR
 
 ```mermaid
 flowchart LR
+    orders --> payments
+    orders --> audit
     payments --> ledger
     payments --> messaging
     payments --> audit
@@ -24,19 +26,20 @@ flowchart LR
 
 | Module | Owns | Schema |
 |---|---|---|
+| `orders` | Sellers, orders and their items; creating an order registers its payment | `orders` |
 | `payments` | Payment, state machine, webhook endpoint, inbox and its worker, unmatched captures, decisions of the operator about them | `payments` |
 | `ledger` | Accounts, posting rules, journal, reversals, suspense account, trial balance | `ledger` |
 | `messaging` | Outbox, relay, notification signing and sending | `messaging` |
 | `audit` | Operator actions: who, what, why, when | `audit` |
 | `shared` | Small value types that at least two modules need: `Money`, `WebhookSecret`, `Backoff` | none |
 
-The top package `io.ledgerflow` holds only application-wide set-up: security, clock, and the start-up check of database privileges.
+The top package `io.ledgerflow` holds only application-wide set-up: security, the size limit for operator requests, clock, and the start-up check of database privileges.
 
 ### Rules
 
 - A module's public types in its top package are its API. Everything else is package-private or in a sub-package, and other modules may not use it.
 - `payments` says what happened ("this payment was captured"). Only `ledger` knows which accounts that moves.
-- Each module reads and writes only its own schema.
+- Each module reads and writes only its own schema. One exception: an order has a foreign key to its payment, and the check that an order adds up reads `payments.payment`. It runs in the same direction as the Java dependency. See [ADR 0015](adr/0015-orders-own-module-tied-to-one-new-payment.md).
 - `shared` accepts a type only if it is a value type without dependencies and two modules already need it.
 
 `ModuleStructureTest` fails the build on cycles, undeclared dependencies and use of internals. It checks Java types. It cannot see a SQL string that reads another module's tables; reviewers must.
@@ -46,6 +49,8 @@ The top package `io.ledgerflow` holds only application-wide set-up: security, cl
 The capture and its journal entry must commit together. A method call inside one transaction gives exactly that. Publishing an event and posting later would create a window in which a payment is captured but the books do not know.
 
 The ledger method refuses to run without an existing transaction, so it cannot be used wrongly by accident.
+
+`orders` uses `payments` the same way. `ExpectedPayments` registers the payment of an order only inside the transaction that stores the order, so neither can exist without the other.
 
 Corrections work the same way. `payments` locks the payment and hands over the fact, and `ledger` decides whether the posted entry agrees with it. See [ADR 0012](adr/0012-number-the-entries-of-a-fact.md).
 

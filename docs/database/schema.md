@@ -36,7 +36,7 @@ erDiagram
     }
 ```
 
-There are no foreign keys between schemas. `journal_entry.source_id` will point to different kinds of business facts (captures, refunds, settlements), so no single foreign key could describe it. The independent checks in the test suite cover the link instead.
+There is one foreign key between schemas: an order names its payment (`customer_order_payment_exists`), and the check that an order adds up reads that payment. It points the same way as the Java dependency, from `orders` to `payments` ([ADR 0015](../architecture/adr/0015-orders-own-module-tied-to-one-new-payment.md)). There are no others. `journal_entry.source_id` will point to different kinds of business facts (captures, refunds, settlements), so no single foreign key could describe it. The independent checks in the test suite cover the link instead.
 
 ## ledger
 
@@ -62,7 +62,7 @@ There are no foreign keys between schemas. `journal_entry.source_id` will point 
 | Column | Meaning | Rule |
 |---|---|---|
 | `provider`, `provider_payment_id` | The provider's name for this payment | Unique together. Every webhook refers to it. |
-| `order_reference` | The order it pays for | Not unique: an order may need a second payment |
+| `order_reference` | The order it pays for | Not unique. A payment registered with an order has its reference, and no other order can name it. A payment registered on its own may share a reference with others, so the merchant must rely on the payment id. |
 | `amount_minor`, `currency` | What we expect to be captured | The application cannot update them |
 | `status` | PENDING, AUTHORIZED, FAILED or CAPTURED | Only moves to a higher rank |
 | `captured_at`, `captured_amount_minor` | When and how much the provider really captured | Set exactly when `status` is CAPTURED, and never changed again. The amount differs from `amount_minor` only if an operator accepted it. |
@@ -92,6 +92,21 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `created_at` | Database time | |
 | `released_at` | When the money left suspense: with its payment, or because the last event about it was closed | NULL while it is there. Never changed again. |
 
+## orders
+
+What was sold, by whom, and the one payment that pays for it. The application can read and insert, nothing else. Orders and items never change: triggers refuse updates, deletes and truncation, also by the owner.
+
+| Table and columns | Meaning | Rule |
+|---|---|---|
+| `seller.id`, `name` | A business that sells through the marketplace | Name 1 to 200 characters. Names need not be unique; a seller is chosen by id. |
+| `customer_order.order_reference` | The merchant's name for the order | Unique, 1 to 64 characters. Equal to the reference of its payment. ("order" is a reserved word in SQL.) |
+| `customer_order.payment_id` | The one payment that pays for the order | Unique, and a foreign key to `payments.payment`. That payment expects the order's total and currency, and was PENDING when the order was stored. |
+| `customer_order.total_minor`, `currency` | What the customer pays | Above 0, only THB. The sum of the item amounts. |
+| `order_item.order_id`, `line_no` | Which line of which order | Key; line 1 to 100 |
+| `order_item.seller_id` | Who sells this item | Foreign key to `seller` |
+| `order_item.description` | What is sold | 1 to 200 characters |
+| `order_item.quantity`, `unit_price_minor`, `amount_minor` | How many, at what price, and the product | All above 0. The amount equals quantity times price, compared as `numeric` so that an overflow is this violation and not another one. |
+
 ## messaging
 
 `outbox_event` is the outbox: what the merchant must be told.
@@ -107,7 +122,7 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 
 ## audit
 
-`operator_action` records who did what to which object, when, and why. The application can only insert rows. It cannot read, change or delete them. A reason is required for everything except registering a payment.
+`operator_action` records who did what to which object, when, and why. The application can only insert rows. It cannot read, change or delete them. A reason is required for everything except registering a payment, a seller or an order.
 
 ## Why constraints exist although Java also validates
 
@@ -124,6 +139,9 @@ Java protects one code path. The database protects the data from every path, inc
 | `journal_entry_reversal_is_mirror` | Once per inserted reversal, at the same times | Compares the reversal with the entry before it. Refuses incomplete reversals, because any writer may run the check early. |
 | `journal_entry_immutable`, `journal_line_immutable` | Once per statement, before it | Refuses update, delete and truncate |
 | `payment_captured_once`, `unmatched_capture_released_once` | Once per updated row, before it | Refuses to change what was captured, or a release |
+| `customer_order_adds_up`, `order_item_adds_up` | Once per inserted order or item, at commit or at `SET CONSTRAINTS ... IMMEDIATE` | Compares the order's total with its items, and with the amount, currency and reference of its payment. For the order row, also that the payment was still PENDING. An item inserted after an early check queues the check again. |
+| `customer_order_never_changes`, `order_item_never_changes` | Once per updated or deleted row, before it | Refuses it |
+| `customer_order_never_truncated`, `order_item_never_truncated` | Once per truncate, before it | Refuses it |
 
 Violations have names, so code and tests can tell them apart:
 
@@ -146,8 +164,16 @@ Violations have names, so code and tests can tell them apart:
 | Closed event changed | `23001` | `provider_event_closed_once` |
 | Event closed that is not quarantined | `23001` | `provider_event_closed_from_quarantine` |
 | Event closed or quarantined without a reason | `23514` | `provider_event_reason_given` |
+| Order whose items do not add up to its total, or without items | `23514` | `customer_order_adds_up` |
+| Order whose payment expects another amount, currency or reference | `23514` | `customer_order_matches_payment` |
+| Order whose payment the provider has reported on already | `23514` | `customer_order_payment_is_new` |
+| Item amount that is not quantity times price | `23514` | `order_item_amount_is_quantity_times_price` |
+| Second order with one reference | `23505` | `customer_order_one_per_reference` |
+| Second order for one payment | `23505` | `customer_order_one_per_payment` |
+| Order for a payment, or item for a seller, that does not exist | `23503` | `customer_order_payment_exists`, `order_item_seller_exists` |
+| Order or item changed, deleted or truncated | `23001` | the trigger's name, for example `customer_order_never_changes` |
 
-**What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
+**What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. A seller's name has no trigger; the owner could change it. The application is neither, and it refuses to start if its role could change journal rows.
 
 ## Indexes
 
@@ -166,5 +192,8 @@ Violations have names, so code and tests can tell them apart:
 | `payment` unique on (`provider`, `provider_payment_id`) | One payment per provider payment; finding the payment for a webhook |
 | `unmatched_capture` unique on what identifies a capture | One row per capture; the release; the operator's list |
 | `unmatched_capture` on `unreadable_in_event`, where it is set | The operator's list |
+| `customer_order` unique on `order_reference` | One order per reference; finding an order after a lost answer |
+| `customer_order` unique on `payment_id` | One order per payment |
+| `order_item` primary key (`order_id`, `line_no`) | Reading an order in line order; the check that it adds up |
 
 An index is added when a query needs it, not in advance: each one slows every insert. There is none on `journal_line.account_code`, because the trial balance reads every line anyway. That makes it slower as the journal grows; nobody has measured when this matters.

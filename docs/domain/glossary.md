@@ -3,8 +3,10 @@
 | Term | Meaning here |
 |---|---|
 | Marketplace | The platform itself. It arranges sales between customers and sellers and earns a commission. |
-| Seller | A business that sells through the marketplace. Not modelled yet. |
-| Payment | What the marketplace expects to receive for one order, and what has become of it. |
+| Seller | A business that sells through the marketplace. Registered by the operator with a name; cannot log in yet. |
+| Order | What a customer bought: items from one or more sellers, and one payment for the total. Never changes once created. |
+| Order reference | The merchant's name for an order. Unique among orders. A payment registered on its own may share it, so the payment id is what identifies a payment. |
+| Payment | What the marketplace expects to receive for one order, and what has become of it. Created with its order, or registered on its own. |
 | Provider | The external company that takes the customer's money. Simulated. |
 | Authorize | The provider confirms the customer can pay. No money has moved. |
 | Capture | The provider has taken the money. It now owes that money to the marketplace. |
