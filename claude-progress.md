@@ -6,11 +6,11 @@ Newest first. Only results that were produced by running something are listed as
 
 | | |
 |---|---|
-| Branch | `feat/orders` with LF-013, not merged. `main` has the reason fix on top of LF-025; `git status` shows whether it has been pushed. |
-| Features passing | 14 of 25 (LF-001 to LF-013, LF-025), counting LF-013 on its branch |
+| Branch | `main`, with the reason fix and LF-013 merged on 2026-12-18. `git status` shows whether it has been pushed. |
+| Features passing | 14 of 25 (LF-001 to LF-013, LF-025) |
 | Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, closing quarantined events, and sellers and orders |
 | CI | Green for `main` at `dbf7efd`, with LF-025: [run 50242798029](https://github.com/john-yhmm/ledgerflow/actions/runs/50242798029). |
-| Next task | Merge LF-013 after the owner's approval; then LF-014 (fulfilment) |
+| Next task | LF-014 (fulfilment) |
 
 ### Open questions for the owner
 
@@ -42,6 +42,7 @@ Newest first. Only results that were produced by running something are listed as
 - `V19`: schema `orders` with sellers, orders and items; a deferred check that an order adds up to its items and to its payment; read and insert only for the application. `V20`, from the review: the payment must have the order's reference and still be PENDING; triggers refuse changes to orders and items, also by the owner.
 - `POST` and `GET /api/v1/sellers`, `POST /api/v1/orders`, `GET /api/v1/orders/{id}` and `?orderReference=`. Creating an order registers its payment for the total, with both audit rows, in one transaction.
 - Operator request bodies are limited to 256 KiB (`OperatorRequestLimit`).
+- Merged into `main` by the owner's decision. A full run on the final commit `03ff4e6` passed with the same counts.
 - Four read-only reviewers, no blocker. Details: [note 0010](docs/engineering-notes/0010-orders.md), [ADR 0015](docs/architecture/adr/0015-orders-own-module-tied-to-one-new-payment.md).
 
 **Decided by the owner**
