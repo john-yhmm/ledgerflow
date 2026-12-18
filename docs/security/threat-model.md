@@ -34,7 +34,7 @@ flowchart LR
 
 | Threat | Control | What remains |
 |---|---|---|
-| Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge. A forged capture creates entries on 1100 and 2900 without a registered payment, and nothing can remove them yet (LF-025). It reaches 2100 only with a payment of that amount, or if an operator accepts it. |
+| Forged or altered webhook | HMAC over the raw bytes, compared in constant time | Anyone holding the secret can forge. A forged capture creates entries on 1100 and 2900 without a registered payment. An operator can close it, which reverses the suspense entry. A closed forgery with the payment id, amount and time of a real capture, or without a time, makes the later real report a late one: not booked, or counting on the day it is posted. It reaches 2100 only with a payment of that amount, or if an operator accepts it. |
 | Flood of signed captures | One entry per capture; the list reads them through indexes | The suspense account and the list fill up. No limit per provider. |
 | Replayed webhook | Five-minute window, then the inbox key | None known |
 | Header tricks (repeated or malformed headers) | Each header exactly once, in a strict format | |
@@ -47,8 +47,9 @@ flowchart LR
 | Merchant that answers slowly or without end | Time limits for connecting and for the whole answer; the content is not used | One slow merchant delays its own notifications |
 | Posted entries changed | Role privileges and triggers | The owner role can still do it. On a developer's machine its password is in `.env`, which the application's own OS user can read. A compromised application could therefore find it. A real deployment must keep that password elsewhere. |
 | Balanced but false entry posted by a compromised application | None | Only reconciliation with the provider would find it. It could also reverse a real entry, mark money as released, or capture a payment with a false amount, without an audit row. |
+| Closing used to take money out of the books | The event must be quarantined; the amount is repeated; reason and audit row in the same transaction; the money leaves only with the last open event about it; triggers keep a closed event unchanged | No second approval and no way back. A resend of the same delivery is dropped as a duplicate, so a real capture closed by mistake comes back only with a new delivery id or through reconciliation. The audit row does not say whether money moved; the reversal has the event's correlation id. |
 | Correction used to change the books | The entry is worked out from the payment; a correct entry is refused; reason and audit row in the same transaction | The running release decides what is correct. A faulty one can replace a right entry with a wrong one. |
-| Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
+| Stolen or guessed operator password | Generated, used only on the local machine | No lockout, no rate limit. The password is enough to close every quarantined event and so to empty suspense for good. Each wrong password costs a BCrypt calculation, and each call of the public health endpoint a database connection. |
 | Cross-site request with the browser's stored password | The API accepts only JSON, which a foreign page cannot send without permission | |
 | Secrets in the public repository | `.env` is ignored; `.env.example` has empty values; GitHub's secret scanning and push protection are on | Human error. Our own webhook secrets share the prefix `whsec_` with Stripe, so GitHub reports them as Stripe keys. |
 | Secrets or payloads in logs | Logs carry codes and ids; database error details are switched off | |
@@ -58,7 +59,7 @@ flowchart LR
 | Item | When |
 |---|---|
 | Accounts, roles, per-object authorization, tenant isolation | With sellers. One operator has nothing to be isolated from. |
-| Two-person approval for requeue, corrections, accepted amounts and payouts | With payouts |
+| Two-person approval for requeue, corrections, accepted amounts, closing and payouts | With payouts |
 | Rate limiting, TLS, protection from slow clients | Before any exposure beyond the local machine, at a proxy |
 | Reconciliation | After settlement |
 | Secrets manager, encryption of stored payloads | Before real data, which is out of scope |
@@ -71,4 +72,4 @@ Claude Code works on this repository. Its settings ask before a push and deny re
 
 ## Security tests
 
-Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; changes to what was captured; refusal to start with excessive privileges.
+Signature, timestamp and header failures; oversized bodies; decimals and duplicate keys in amounts; access without a password; unknown paths; privileges of the application role; reversals that are no mirror; changes to what was captured; closing without a password, without a quarantine or without the repeated amount; changes to a closed event; refusal to start with excessive privileges.

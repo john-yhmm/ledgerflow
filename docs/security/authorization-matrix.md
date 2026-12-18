@@ -15,10 +15,11 @@ Everything not listed is denied.
 | `GET /api/v1/provider-events` | no | no | yes |
 | `POST /api/v1/provider-events/{id}/requeue` | no | no | yes, reason required, audited |
 | `POST /api/v1/provider-events/{id}/accept` | no | no | yes, reason and repeated amount required, audited |
+| `POST /api/v1/provider-events/{id}/close` | no | no | yes, reason required, the reported amount repeated if there is one, audited, cannot be undone |
 | `GET /api/v1/outbox-events` | no | no | yes |
 | `POST /api/v1/outbox-events/{id}/requeue` | no | no | yes, reason required, audited |
 
-There is one operator and one role. There is no way to edit a journal entry or to change the registered amount of a payment. An operator can capture a payment with an amount that the provider reported and that differs from the registered one, but cannot choose an amount freely. An operator can have a wrong capture entry reversed and posted again, but chooses neither accounts nor amounts.
+There is one operator and one role. There is no way to edit a journal entry or to change the registered amount of a payment. An operator can capture a payment with an amount that the provider reported and that differs from the registered one, but cannot choose an amount freely. An operator can have a wrong capture entry reversed and posted again, but chooses neither accounts nor amounts. An operator can close a quarantined event; if it was the last open event about money in suspense, the suspense entry is reversed on that day. A closed event never changes again.
 
 ## Database roles
 
@@ -28,8 +29,8 @@ There is one operator and one role. There is no way to edit a journal entry or t
 | `ledger.journal_entry` | read, insert (not the posted time or the calculated columns) | owns; triggers still reject changes |
 | `ledger.journal_line` | read, insert | owns; triggers still reject changes |
 | `payments.payment` | read, insert, update of status, version, capture time and captured amount; a trigger refuses changes after the capture | owns |
-| `payments.provider_event` | read, insert, update of processing columns | owns |
-| `payments.unmatched_capture` | read, insert, update of the release time; a trigger allows that once | owns |
+| `payments.provider_event` | read, insert, update of processing columns; triggers refuse closing what is not quarantined, and any change to a closed event | owns |
+| `payments.unmatched_capture` | read, insert, update of the release time, set when the money is matched or closed; a trigger allows that once | owns |
 | `messaging.outbox_event` | read, insert, update of delivery columns | owns |
 | `audit.operator_action` | insert | owns |
 

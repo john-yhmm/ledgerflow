@@ -17,6 +17,7 @@
 | Quarantined | An inbox event the system will not retry by itself. An operator must look at it. |
 | Dead | An outbox event that has used all its delivery attempts. |
 | Requeue | An operator's decision to let a quarantined or dead row be tried again. |
+| Close | An operator's decision that a quarantined event will never be processed. Its money leaves suspense with the last open event about it. |
 | Satang | The minor unit of the Thai baht. 100 satang = THB 1.00. All amounts are stored in satang. |
 | Journal entry | One financial event, recorded as two or more lines whose debits equal their credits. |
 | Posting | Writing a journal entry. A posted entry never changes. |

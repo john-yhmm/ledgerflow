@@ -36,6 +36,7 @@ LedgerFlow is a simulation built to study and demonstrate that problem. It uses 
 | F9 | An operator can have a wrong capture entry reversed and posted again, with a reason, and can read the whole history of the entry |
 | F10 | Captured money that cannot be matched is in the books at once, on a suspense account, and moves to its payment when it is matched |
 | F11 | An operator can accept a capture whose amount differs from the registered one, with a reason. The registered amount stays as it was. |
+| F12 | An operator can close a quarantined event that will never be processed, with a reason. Its money leaves suspense once no open event reports it. |
 
 ## Non-functional requirements
 

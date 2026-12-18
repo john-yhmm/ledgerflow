@@ -39,9 +39,10 @@ For each protection, the test has been seen to fail with the protection removed.
 - Every current capture entry has exactly one debit on 1100 and one credit on 2100. An entry is current if nothing has reversed it.
 - The entries of a fact are numbered without gaps, and an entry and its reversal cancel out.
 - Every current suspense entry has one debit on 1100 and one credit on 2900, names no payment, and belongs to one open row in `unmatched_capture`.
+- Money in suspense has an open event that reports it. Money that left suspense has a captured payment or an audited closed event behind it.
 - There are exactly as many corrections and releases from suspense as the test declared. A test that declares nothing expects none.
 - A payment is captured with another amount than registered only if an operator accepted exactly that report.
-- A payment is CAPTURED exactly when it has one current capture entry and one outbox event, with the same amount and time. The accounting date is checked for first postings, also for those that came from suspense; corrections have tests of their own.
+- A payment is CAPTURED exactly when it has one current capture entry and one outbox event, with the same amount and time. The accounting date is checked for first postings, also for those that came from suspense or after a closing; corrections have tests of their own.
 - The balances of 1100, 2100 and 2900 equal the literal numbers the test declared.
 
 The last check matters most. The others compare the system with itself, so they would all pass on a system that does nothing or that swaps the two accounts. A separate test corrupts data on purpose to show that each check can fail.
@@ -73,6 +74,12 @@ The last check matters most. The others compare the system with itself, so they 
 | Merchant holds a notification | Other payments are still captured |
 | Merchant returns 500, times out, or drops the reply | Sent again with the same id |
 | Attempts used up | QUARANTINED or DEAD, visible, can be requeued |
+| Event closed | CLOSED, out of the list and the totals, audited; its money leaves suspense with the last open event about it |
+| Two closings, or closing and requeue, at once | One wins, 409 for the other |
+| The last two events about a capture closed at once | The money leaves suspense once |
+| Closing and booking the same capture at once | The money is never lost or counted twice |
+| Commit of a closing fails | Nothing saved, can be repeated |
+| A closed capture reported again | Marked and not booked; if its payment is captured after all, it counts on that day |
 
 ## Performance
 

@@ -1,6 +1,6 @@
 # Accounting model
 
-**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Entry 1, its correction (7) and the suspense account (8) are implemented. The others are here to show that entry 1 leads somewhere sensible.
+**This is a simplification made for an engineering project. No accountant has reviewed it, and it claims no compliance with any standard.** Entry 1, its correction (7), the suspense account (8) and the closing of money in suspense (9) are implemented. The others are here to show that entry 1 leads somewhere sensible.
 
 ## Accounts
 
@@ -56,6 +56,8 @@ The strongest objection is: "If paying you settles the customer's debt, you owe 
 | One capture per payment. Its amount may differ from the registered one if an operator accepts that. | Design limit |
 | Money we cannot match is a liability from the first day | Assumed |
 | Money from suspense counts for its payment on the day it is released, also in a later month or year | Assumed. A question for an accountant, like the day of a correction. |
+| Money in suspense that the provider does not owe us leaves by the reversal of its suspense entry, on the day an operator closes its last event. This also covers money the provider gave back to the customer. | Assumed. Whether a refund of unmatched money needs an entry of its own, and the day, are questions for an accountant. |
+| A capture that was closed and comes back counts on the day it is posted | Assumed, for the same reason as a release |
 | No withholding tax | Simplification |
 | The books open on 1 January 2026 | Invented for this project. Earlier dates are refused as mistakes. |
 | A correction counts on the day it is made, also when the mistake is from an earlier month or year | Assumed. Whether a material mistake may be handled this way is a question for an accountant. |
@@ -102,6 +104,7 @@ A capture that fits no payment is booked to 2900 in the transaction that quarant
 
 - **Once per capture, however many webhooks report it.** Reports mean the same capture if provider, payment id, time, amount and currency are equal. A missing time matches any time.
 - **It leaves suspense when its capture is applied,** after a late registration or when an operator accepts the amount. The suspense entry is reversed and the capture posted, both on that day. On the day of the capture, 1100 would count twice for the days in between.
+- **Or when nobody owes it to us.** An operator closes the event, because the provider never captured the money or gave it back. The suspense entry is reversed on the day of closing, with the last open event that reports the capture. [ADR 0014](../architecture/adr/0014-close-quarantined-events.md) explains the decision.
 - **When in doubt, too much is in suspense.** While anything is on 2900, 1100 can be too high: a report with and one without a time may mean the same money.
 - **The registered amount never changes.** The payment stores the captured amount beside it. That one is in the books and is told to the merchant.
 
@@ -115,3 +118,18 @@ These amounts are still **not** in the ledger:
 | A refund or another type with an amount that we do not support | Quarantine list, `unclear`, because its direction is unknown |
 | A capture whose payment is not registered yet | Nowhere for up to about 31 minutes, except in the age of the oldest waiting event; then in suspense |
 | Two captures with the same amount **and** the same time | Nowhere. The contract has no capture id, so they look like one. Ask a real provider for one. |
+
+## Closing money in suspense
+
+THB 1,000.00 for a payment nobody registered, captured on 1 December. On 10 December the provider confirms that it was a test.
+
+| Entry | Debit | Credit | Counts on |
+|---|---|---|---|
+| Unmatched capture | 1100 1,000.00 | 2900 1,000.00 | 1 December |
+| Its reversal | 2900 1,000.00 | 1100 1,000.00 | 10 December |
+
+- **Only money that nobody owes us is closed.** If the provider holds it or will pay it to us, it stays in suspense. LedgerFlow cannot check this; the operator says it in the reason.
+- **With the last open event.** Closing a duplicate removes the event from the list, and the money stays as long as another open event reports the same capture. An event that has not been read yet does not count, because its content is unknown; it becomes a late report.
+- **A late report is not booked again.** The list marks it `captureClosed` and counts it in no total. If its payment is captured after all, the entry counts on the day it is posted, because 1100 showed the money from 1 to 10 December already.
+- **Money that was never booked,** such as dollars, leaves only the list. Closed events are not in the API; the runbook has a query.
+

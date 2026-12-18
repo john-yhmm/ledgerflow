@@ -57,6 +57,10 @@ I removed each protection and looked at whether a test fails. Then independent r
 It goes to a suspense account in the same transaction that quarantines the event, once for each capture and not for each webhook. When the payment is found, the money moves there. The hard part is a payment that is being registered at that moment: there is no row to lock, so I take an advisory lock on its business key. Refunds and other currencies are only listed, not booked.
 *[Note 0008](../engineering-notes/0008-suspense.md)*
 
+**And money that nobody owes you?**
+An operator closes its event, and the suspense entry is reversed on that day. The money leaves only with the last open event about the capture, so tidying up a duplicate cannot remove real money. Two operators closing the last two events at once would each see the other one as open, so both decide after the same advisory lock.
+*[Note 0009](../engineering-notes/0009-closing.md)*
+
 **What would you do before real use?**
 TLS and a proxy with limits for slow clients, real accounts with roles, rate limits, reconciliation with the provider, alerting, backups with a tested restore, a load test, and a review by an accountant.
 
@@ -72,9 +76,9 @@ TLS and a proxy with limits for slow clients, real accounts with roles, rate lim
 
 ## Weak points to know
 
-- Money that belongs to no payment stays in suspense, and a quarantined event cannot be closed.
+- A closing cannot be undone, and whether the money really went back is the operator's word.
 - If the registered amount was wrong, an operator can accept the captured one, but cannot undo that. A wrong entry can be corrected, one payment at a time.
-- Corrections and releases from suspense count on the day they are made. That is my assumption, not an accountant's.
+- Corrections, releases and closings of suspense count on the day they are made. That is my assumption, not an accountant's.
 - One operator with one password. No roles, no rate limit.
 - Nothing has been measured: no throughput, no latency.
 - More than one application instance at the same time has not been tested.

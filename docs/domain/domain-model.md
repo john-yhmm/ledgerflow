@@ -48,7 +48,8 @@ The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only
 | RECEIVED | Stored, waiting or being retried | any of the others |
 | PROCESSED | Changed the payment | final |
 | IGNORED | Valid, but nothing to do: duplicate, outdated, or a type we do not handle and that carries no amount | final |
-| QUARANTINED | Contradicts what we know, cannot be read, or ran out of attempts | RECEIVED, by operator requeue; PROCESSED, if an operator accepts its amount |
+| QUARANTINED | Contradicts what we know, cannot be read, or ran out of attempts | RECEIVED, by operator requeue; PROCESSED, if an operator accepts its amount; CLOSED, by an operator |
+| CLOSED | An operator decided that it will never be processed. Keeps the reason and time of its quarantine. | final, checked by triggers |
 
 ## Invariants
 
@@ -63,6 +64,7 @@ The states have a rank: PENDING, AUTHORIZED, FAILED, CAPTURED. An event can only
 | I7 | Every operator change has an audit row | Same transaction |
 | I8 | A fact has at most one posting that is not reversed, and a reversal is an exact mirror | Unique key, foreign key to the previous revision, database trigger |
 | I9 | What was captured is decided once, and so is a release from suspense | Triggers |
-| I10 | Captured money is in suspense or with its payment, never in both | Advisory lock, one transaction, unique key |
+| I10 | Captured money is in suspense or with its payment, never in both. It leaves suspense only with its payment, or when an operator closes the last open event about it. | Advisory lock, one transaction, unique key |
+| I11 | Money in suspense has an open event that asks about it | Advisory lock, the closing decides after it |
 
-After every database test, the test suite checks I1, I3, I4, I8 and I10 with its own SQL. The others have tests of their own. See [strategy.md](../testing/strategy.md).
+After every database test, the test suite checks I1, I3, I4, I8, I10 and I11 with its own SQL. The others have tests of their own. See [strategy.md](../testing/strategy.md).

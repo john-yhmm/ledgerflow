@@ -15,8 +15,8 @@ paths:
 - One business fact has one current entry, held by the unique key (`posting_type`, `source_id`, `revision`) and the foreign key to the previous revision. First postings are revision 1. Hitting that key is a bug to alert on, not a duplicate to ignore.
 - Post only what is proven. A capture webhook proves the captured amount, so commission, VAT and provider fees are not posted at capture.
 - Corrections are an exact reversal plus a new entry in one transaction, worked out from the fact and never from operator input. They count on the day they are made.
-- The `accounting_date` of a first posting is the day in Asia/Bangkok of the time the event happened, not of the time we processed it. A capture that comes out of suspense counts on the day of its release.
-- Money must never disappear quietly. If a capture cannot be applied, quarantine it and book it to suspense (2900) in the same transaction. What cannot be booked is shown with its amount.
+- The `accounting_date` of a first posting is the day in Asia/Bangkok of the time the event happened, not of the time we processed it. A capture that comes out of suspense, or whose money was closed before, counts on the day it is posted.
+- Money must never disappear quietly. If a capture cannot be applied, quarantine it and book it to suspense (2900) in the same transaction. What cannot be booked is shown with its amount. Money leaves suspense only with its payment, or when an operator closes the last open event about it.
 - Two reports are the same capture if provider, payment id, time, amount and currency are equal. Only a missing time matches any time; an impossible one does not. Use this rule everywhere.
 - The registered amount never changes. Books and notifications use the captured amount.
 - A payment only moves to a higher state rank. A new event type must keep the result independent of arrival order, and the permutation test must cover it.

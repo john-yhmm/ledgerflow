@@ -31,17 +31,18 @@ Their captured money is usually in the books, on account 2900, until somebody fi
 | `capturesNotInLedger` | Captured money that is **not** in the books, for each currency. Normally only other currencies than THB. Anything in THB means that booking failed, a bug, or an event from before the suspense account: requeue it, except for `DATABASE_REJECTED`. |
 | `unclear` | Events that may also be about money but are not in that sum |
 | `events[].paymentStatus`, `inSuspense` | CAPTURED and not in suspense: the problem has been solved by another event. CAPTURED and in suspense: this is other money. |
+| `events[].captureClosed` | Its money was closed with another event before. This report came later and is not booked again. Close it as well, or, if the closing was a mistake, register the payment and requeue it. |
 | `events[].registeredAmountMinor`, `reportedAmountMinor` | What we expected and what the provider says |
 
 | `reasonCode` | Meaning | What to do |
 |---|---|---|
 | `AMOUNT_MISMATCH` | The provider captured another amount or currency than we registered | Find out which one is right. If the provider is right, [accept the amount](#accept-another-amount). The registered amount cannot be changed, so a requeue ends here again. |
-| `SECOND_CAPTURE` | The provider reports another capture of a payment that is already captured, at another time | Compare both times with the provider. The customer may have been charged twice and may need a refund. The money stays in suspense until LF-025. |
-| `TYPE_NOT_SUPPORTED` | An event we cannot book, with an amount. A refund, for example. | The ledger does not contain it. Book it outside LedgerFlow. |
+| `SECOND_CAPTURE` | The provider reports another capture of a payment that is already captured, at another time | Compare both times with the provider. The customer may have been charged twice and may need a refund. If the provider has given the second charge back, [close the event](#close-an-event). If it still holds the money, leave it in suspense. |
+| `TYPE_NOT_SUPPORTED` | An event we cannot book, with an amount. A refund, for example. | The ledger does not contain it. Book it outside LedgerFlow, then close the event. |
 | `ATTEMPTS_EXHAUSTED`, `lastError` is `PAYMENT_NOT_REGISTERED` | Nobody registered this payment | Register it, then requeue |
 | `ATTEMPTS_EXHAUSTED`, other or no `lastError` | The same technical problem ten times, or an event that kills the process | Read the logs for its correlation id. Fix the cause, then requeue. |
-| `DATABASE_REJECTED` | A bug. With `lastError` `23505`, the last protection against double posting was reached. | Do not requeue. Keep the logs and find out how two captures could get this far. |
-| `UNREADABLE`, `..._INVALID`, `TIME_IN_FUTURE`, `TIME_BEFORE_BOOKS` | The provider sent something that does not follow the contract | Ask the provider. A requeue reads the same bytes again and cannot help unless our code has changed. |
+| `DATABASE_REJECTED` | A bug. With `lastError` `23505`, the last protection against double posting was reached. | Do not requeue. Keep the logs and find out how two captures could get this far. Close it only once you know whether its money is in the books. |
+| `UNREADABLE`, `..._INVALID`, `TIME_IN_FUTURE`, `TIME_BEFORE_BOOKS` | The provider sent something that does not follow the contract | Ask the provider. A requeue reads the same bytes again and cannot help unless our code has changed. If the provider confirms that it means nothing, close it. |
 
 Requeue with a reason. It is stored together with your name:
 
@@ -49,7 +50,40 @@ Requeue with a reason. It is stored together with your name:
 ./scripts/api.sh POST /api/v1/provider-events/EVENT_ID/requeue '{"reason": "payment was registered late"}'
 ```
 
-An event cannot be closed without processing it. That is a known gap (LF-025).
+### Close an event
+
+For an event that will never be processed. **This cannot be undone.**
+
+Close an event with captured money only if the provider does **not** owe it to us: it was never captured, or it was given back to the customer. If the provider holds the money or will pay it to us, leave it in suspense.
+
+1. Repeat the amount the list shows in `reportedAmountMinor`, and leave it out if there is none.
+2. Say in the reason why nobody owes the money, or why the event means nothing:
+
+   ```bash
+   ./scripts/api.sh POST /api/v1/provider-events/EVENT_ID/close '{"amountMinor": 100000, "reason": "simpay says this was a test capture"}'
+   ```
+
+The event leaves the list. If no other open event reports the same capture, the money leaves suspense: its entry is reversed, counting today. If another event still reports it, close that one too.
+
+| Answer | Meaning |
+|---|---|
+| 204 | Closed |
+| 409 `AMOUNT_NOT_CONFIRMED` | The event reports another amount, or none |
+| 409 `EVENT_NOT_QUARANTINED` | Somebody requeued, accepted or closed it already |
+| 500 | It is not known whether it was closed. Look at the list, then repeat; repeating is safe. |
+
+The audit row is the record of a closing. The log line is written just before the commit, so it can also appear for a closing whose commit failed.
+
+Closed events are not in the API:
+
+```bash
+docker compose exec postgres psql --username=postgres ledgerflow -c \
+  "SELECT e.id, e.webhook_id, e.reason_code, e.reported_amount_minor, e.reported_currency, a.operator, a.reason, a.performed_at
+   FROM payments.provider_event e JOIN audit.operator_action a ON a.subject_id = e.id AND a.action = 'PROVIDER_EVENT_CLOSED'
+   ORDER BY a.performed_at DESC"
+```
+
+A real capture that was closed by mistake comes back only if the provider reports it again under a new webhook id. Then register the payment and requeue that event, or accept it.
 
 ### Accept another amount
 
@@ -184,4 +218,5 @@ Real reconciliation is a separate feature (LF-017).
 
 - Do not change or delete rows in `ledger`, and do not disable its triggers. [Correct the entry](#a-ledger-entry-is-wrong).
 - Do not reset `attempts`. It tells old and new attempts apart.
+- Do not close money that the provider will still pay us. It would be missing from the books.
 - Do not edit a migration that has been committed.

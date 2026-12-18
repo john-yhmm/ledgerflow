@@ -78,7 +78,7 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `provider`, `webhook_id`, `body`, `sent_at`, `signature`, `key_id`, `received_at` | Evidence | The application cannot update them |
 | `body_sha256` | Calculated by PostgreSQL from `body` | Unique with `provider` and `webhook_id` |
 | `correlation_id` | Created when the webhook is stored | Copied to everything it causes |
-| `status`, `reason_code`, `finished_at` | RECEIVED, PROCESSED, IGNORED or QUARANTINED, and why | A reason is required for the last two |
+| `status`, `reason_code`, `finished_at` | RECEIVED, PROCESSED, IGNORED, QUARANTINED or CLOSED, and why | A reason is required for the last three. CLOSED keeps the reason and time of the quarantine, comes only from QUARANTINED and never changes again. |
 | `attempts`, `attempt_limit`, `next_attempt_at`, `last_error` | Claims and retries | `attempts` never goes down |
 | `event_type`, `provider_payment_id`, `reported_amount_minor`, `reported_currency`, `occurred_at` | What the body says | NULL if missing, unreadable or not read yet |
 
@@ -90,7 +90,7 @@ Hibernate compares its mapping with this table at start-up and stops the applica
 | `provider`, `provider_payment_id`, `occurred_at`, `amount_minor`, `currency` | What makes two reports the same capture | Unique together with the next column. Two missing times count as equal. Only THB. |
 | `unreadable_in_event` | The event, if the payment id could not be read | Set exactly then. Keeps two such captures apart. |
 | `created_at` | Database time | |
-| `released_at` | When the money left suspense | NULL while it is there. Never changed again. |
+| `released_at` | When the money left suspense: with its payment, or because the last event about it was closed | NULL while it is there. Never changed again. |
 
 ## messaging
 
@@ -143,6 +143,9 @@ Violations have names, so code and tests can tell them apart:
 | Captured amount missing, or set without a capture | `23514` | `payment_money_when_captured` |
 | Captured payment changed | `23001` | `payment_captured_once` |
 | Release changed | `23001` | `unmatched_capture_released_once` |
+| Closed event changed | `23001` | `provider_event_closed_once` |
+| Event closed that is not quarantined | `23001` | `provider_event_closed_from_quarantine` |
+| Event closed or quarantined without a reason | `23514` | `provider_event_reason_given` |
 
 **What the triggers cannot stop:** a superuser can switch them off, and the owner can disable or drop them. The application is neither, and it refuses to start if its role could change journal rows.
 
@@ -155,6 +158,7 @@ Violations have names, so code and tests can tell them apart:
 | `provider_event` unique on (`provider`, `webhook_id`, `body_sha256`) | One row per delivery |
 | `provider_event` on `next_attempt_at`, only RECEIVED rows | The worker looking for due work |
 | `provider_event` on `received_at`, only QUARANTINED rows | The operator's list |
+| `provider_event` on (`provider`, `provider_payment_id`), only RECEIVED and QUARANTINED rows | Closing: other open events about the same capture |
 | `provider_event` on `finished_at`, only FAILED_AFTER_CAPTURE rows | The metric that counts them |
 | `outbox_event` unique on (`type`, `subject_id`) | One announcement per payment |
 | `outbox_event` on `next_attempt_at`, only PENDING rows | The relay looking for due work |

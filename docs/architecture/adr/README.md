@@ -17,3 +17,4 @@ One file per decision. An accepted record is not rewritten; a new one replaces i
 | 0011 | [Sign webhooks with the Standard Webhooks scheme](0011-sign-webhooks-with-the-standard-webhooks-scheme.md) |
 | 0012 | [Number the entries of a fact, and correct by reversal](0012-number-the-entries-of-a-fact.md) |
 | 0013 | [Book unmatched captures to a suspense account, once per capture](0013-book-unmatched-captures-to-suspense.md) |
+| 0014 | [Let an operator close a quarantined event, and its money with the last one](0014-close-quarantined-events.md) |

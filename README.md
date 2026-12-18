@@ -10,7 +10,7 @@ The problem it studies:
 
 ## Status
 
-The first milestone is complete: from a signed provider webhook to a captured payment, a balanced ledger entry and a signed notification to the merchant. Captured money that fits no payment is kept on a suspense account until it is matched, and wrong ledger entries can be corrected by a reversal and a new entry. Refunds, settlement, payouts and reconciliation are not built.
+The first milestone is complete: from a signed provider webhook to a captured payment, a balanced ledger entry and a signed notification to the merchant. Captured money that fits no payment is kept on a suspense account until it is matched or an operator closes it, and wrong ledger entries can be corrected by a reversal and a new entry. Refunds, settlement, payouts and reconciliation are not built.
 
 [feature-list.json](feature-list.json) shows what is done and what is planned, and [claude-progress.md](claude-progress.md) the current state. Each acceptance step of a finished feature names the test that proves it, or says that it was checked by hand. The same full check runs locally and on GitHub.
 
