@@ -9,7 +9,7 @@ Newest first. Only results that were produced by running something are listed as
 | Branch | `main`, with LF-025 merged on 2026-12-18. `git status` shows whether it has been pushed. |
 | Features passing | 13 of 25 (LF-001 to LF-012, LF-025) |
 | Application | First milestone (webhook to ledger to signed notification), correction of wrong entries, the suspense account, and closing quarantined events |
-| CI | Green for `main` at `2521a16`, with LF-012: [run 50051954073](https://github.com/john-yhmm/ledgerflow/actions/runs/50051954073). Check it again after LF-025 is pushed. |
+| CI | Green for `main` at `dbf7efd`, with LF-025: [run 50242798029](https://github.com/john-yhmm/ledgerflow/actions/runs/50242798029). |
 | Next task | LF-013 (orders, items, sellers) |
 
 ### Open questions for the owner
@@ -22,7 +22,6 @@ Newest first. Only results that were produced by running something are listed as
 - **Day of a release from suspense:** the same rule. Approved with the plan for LF-012, not reviewed by an accountant.
 - **`CLAUDE.md`** says that all modules may use `shared`. `audit` may not, and does not need to.
 - **Unread events and closing:** an event that has not been read yet does not keep money in suspense; it becomes a late report. The plan said that every waiting event counts. Recommended as it is ([ADR 0014](docs/architecture/adr/0014-close-quarantined-events.md)).
-- **Reasons that look empty,** such as a single zero-width space, are accepted by every operator endpoint. Recommended as a small fix of its own.
 
 ### Known problems
 
@@ -32,6 +31,18 @@ Newest first. Only results that were produced by running something are listed as
 - Corrections work for one payment at a time. An entry whose only mistake is its accounting day cannot be corrected.
 - When the database is slow or refuses a lock, operator endpoints answer with a plain 500 without a stable code. Only the webhook endpoint answers 503.
 - Not measured: throughput and latency. Not tested: two application instances at the same time.
+
+## 2026-12-18: reasons that look empty (fix)
+
+**Done**
+- One rule for the reason of every operator action, in `shared/ReasonText`: one line of at most 500 characters with at least one letter or digit, without control, format or line-separator characters. Before, a zero-width space, a non-breaking space or a character that reverses the direction of text was accepted. Found by the security review of LF-025.
+- The outbox requeue had its own copy of the old pattern. It uses the shared rule now.
+
+**Ran**
+- Eight new cases on the endpoints failed before the change and pass after it. A unit test fails without either part of the rule.
+- `./scripts/verify.sh full`: FULL PASS, 177 unit tests and 557 database tests.
+
+**CI for LF-025** ran green after the push: run 50242798029 for `dbf7efd`.
 
 ## 2026-12-18: closing quarantined events (LF-025)
 

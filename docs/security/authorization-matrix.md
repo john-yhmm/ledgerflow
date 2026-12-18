@@ -19,6 +19,8 @@ Everything not listed is denied.
 | `GET /api/v1/outbox-events` | no | no | yes |
 | `POST /api/v1/outbox-events/{id}/requeue` | no | no | yes, reason required, audited |
 
+A reason is one line of at most 500 characters with at least one letter or digit. Control and format characters, such as zero-width spaces and characters that reverse the direction of text, are refused, so that a stored reason reads as it was written.
+
 There is one operator and one role. There is no way to edit a journal entry or to change the registered amount of a payment. An operator can capture a payment with an amount that the provider reported and that differs from the registered one, but cannot choose an amount freely. An operator can have a wrong capture entry reversed and posted again, but chooses neither accounts nor amounts. An operator can close a quarantined event; if it was the last open event about money in suspense, the suspense entry is reversed on that day. A closed event never changes again.
 
 ## Database roles
