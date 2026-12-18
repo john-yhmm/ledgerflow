@@ -1,8 +1,8 @@
 package io.ledgerflow.orders;
 
-import io.ledgerflow.orders.OrderCreation.CreatedOrder;
 import io.ledgerflow.orders.OrderCreation.Item;
 import io.ledgerflow.orders.OrderCreation.NewOrder;
+import io.ledgerflow.orders.Orders.Order;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -46,13 +48,20 @@ class OrderController {
             @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid ItemRequest> items) {}
 
     private final OrderCreation creation;
+    private final Orders orders;
 
-    OrderController(OrderCreation creation) {
+    OrderController(OrderCreation creation, Orders orders) {
         this.creation = creation;
+        this.orders = orders;
+    }
+
+    @GetMapping("/{id}")
+    Order find(@PathVariable UUID id) {
+        return orders.find(id).orElseThrow(OrderProblem::notFound);
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<CreatedOrder> create(@Valid @RequestBody OrderRequest request, Principal operator) {
+    ResponseEntity<Order> create(@Valid @RequestBody OrderRequest request, Principal operator) {
         var order = creation.create(
                 new NewOrder(
                         request.orderReference(),

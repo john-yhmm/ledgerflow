@@ -15,6 +15,10 @@ final class OrderProblem extends ErrorResponseException {
         return new OrderProblem(HttpStatus.NOT_FOUND, "SELLER_NOT_FOUND", "There is no such seller.", null);
     }
 
+    static OrderProblem notFound() {
+        return new OrderProblem(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "There is no such order.", null);
+    }
+
     static OrderProblem sellerInOrderNotFound() {
         return new OrderProblem(
                 HttpStatus.CONFLICT, "SELLER_NOT_FOUND", "An item names a seller that does not exist.", null);

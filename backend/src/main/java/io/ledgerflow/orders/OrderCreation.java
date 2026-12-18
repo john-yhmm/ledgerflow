@@ -2,10 +2,11 @@ package io.ledgerflow.orders;
 
 import io.ledgerflow.audit.AuditLog;
 import io.ledgerflow.audit.OperatorAction;
+import io.ledgerflow.orders.Orders.Order;
+import io.ledgerflow.orders.Orders.OrderItem;
 import io.ledgerflow.payments.ExpectedPayments;
 import io.ledgerflow.payments.ExpectedPayments.ExpectedPayment;
 import io.ledgerflow.shared.Money;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -23,18 +24,6 @@ class OrderCreation {
 
     record NewOrder(String orderReference, String provider, String providerPaymentId, List<Item> items) {}
 
-    record CreatedItem(
-            int lineNo, UUID sellerId, String description, int quantity, long unitPriceMinor, long amountMinor) {}
-
-    record CreatedOrder(
-            UUID id,
-            String orderReference,
-            UUID paymentId,
-            long totalMinor,
-            String currency,
-            Instant createdAt,
-            List<CreatedItem> items) {}
-
     private final JdbcClient database;
     private final ExpectedPayments payments;
     private final AuditLog audit;
@@ -50,7 +39,7 @@ class OrderCreation {
      * first: two requests could both pass it. The unique keys decide.
      */
     @Transactional
-    CreatedOrder create(NewOrder order, String operator) {
+    Order create(NewOrder order, String operator) {
         var items = priced(order.items());
         var total = total(items);
         if (!allSellersExist(order.items())) {
@@ -88,15 +77,15 @@ class OrderCreation {
                     .update();
         }
         audit.record(operator, OperatorAction.ORDER_CREATED, id, null);
-        return new CreatedOrder(id, order.orderReference(), paymentId, total, "THB", createdAt, items);
+        return new Order(id, order.orderReference(), paymentId, total, "THB", createdAt, items);
     }
 
     /** Exact arithmetic: an amount beyond 64 bits is refused, never wrapped around. */
-    private static List<CreatedItem> priced(List<Item> items) {
-        var priced = new ArrayList<CreatedItem>();
+    private static List<OrderItem> priced(List<Item> items) {
+        var priced = new ArrayList<OrderItem>();
         for (var item : items) {
             try {
-                priced.add(new CreatedItem(
+                priced.add(new OrderItem(
                         priced.size() + 1,
                         item.sellerId(),
                         item.description(),
@@ -110,9 +99,9 @@ class OrderCreation {
         return priced;
     }
 
-    private static long total(List<CreatedItem> items) {
+    private static long total(List<OrderItem> items) {
         try {
-            return items.stream().mapToLong(CreatedItem::amountMinor).reduce(0, Math::addExact);
+            return items.stream().mapToLong(OrderItem::amountMinor).reduce(0, Math::addExact);
         } catch (ArithmeticException e) {
             throw OrderProblem.amountTooLarge();
         }

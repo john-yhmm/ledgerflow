@@ -6,24 +6,36 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.ledgerflow.orders.OrderCreation.Item;
 import io.ledgerflow.orders.OrderCreation.NewOrder;
 import io.ledgerflow.testing.DatabaseTest;
+import io.ledgerflow.testing.LockWaits;
 import io.ledgerflow.testing.Rejection;
 import io.ledgerflow.testing.TestDatabase;
 import io.ledgerflow.testing.TestDatabase.Role;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.client.RestTestClient.ResponseSpec;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Alice sells tea at THB 300.00, Bob a teapot at THB 400.00. One order, one payment for all of it. */
 class OrderCreationIT extends DatabaseTest {
 
     @Autowired
     OrderCreation creation;
+
+    @Autowired
+    TransactionTemplate transaction;
 
     UUID alice;
     UUID bob;
@@ -122,6 +134,177 @@ class OrderCreationIT extends DatabaseTest {
         }
 
         create(order("order-1", "pay_1")).expectStatus().isCreated();
+    }
+
+    /**
+     * The first request has inserted its order and not committed yet. The second waits at the unique key and learns
+     * the outcome: if the first one commits, the reference or payment id is taken; if it rolls back, it is free.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "order-2, pay_1, true, PAYMENT_ALREADY_REGISTERED",
+        "order-1, pay_2, true, ORDER_ALREADY_EXISTS",
+        "order-1, pay_2, false, ",
+        "order-2, pay_1, false, "
+    })
+    void of_two_orders_with_the_same_reference_or_payment_at_once_one_is_created(
+            String reference, String paymentId, boolean firstCommits, String code) {
+        var second = transaction.execute(status -> {
+            creation.create(
+                    new NewOrder("order-1", "simpay", "pay_1", List.of(new Item(alice, "tea", 4, 25_000))), "operator");
+            var waiting = CompletableFuture.supplyAsync(() -> create(order(reference, paymentId)));
+            LockWaits.awaitOneBlockedSession();
+            if (!firstCommits) {
+                status.setRollbackOnly();
+            }
+            return waiting;
+        });
+
+        var response = second.join();
+        if (firstCommits) {
+            expectProblem(response, HttpStatus.CONFLICT, code);
+        } else {
+            response.expectStatus().isCreated();
+        }
+        assertThat(asSuperuser("""
+                        SELECT (SELECT count(*) FROM orders.customer_order) AS orders,
+                               (SELECT count(*) FROM payments.payment) AS payments""").getFirst()).containsEntry("orders", 1L).containsEntry("payments", 1L);
+    }
+
+    @Test
+    void an_order_can_have_a_hundred_items() {
+        var items = String.join(", ", Collections.nCopies(100, """
+                {"sellerId": "%s", "description": "tea", "quantity": 1, "unitPriceMinor": 1000}""".formatted(alice)));
+
+        create(order("order-1", "pay_1").replaceAll("(?s)\\[.*]", Matcher.quoteReplacement("[" + items + "]")))
+                .expectStatus()
+                .isCreated()
+                .expectBody()
+                .jsonPath("$.totalMinor")
+                .isEqualTo(100_000);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "\"items\": []",
+                "\"items\": null",
+                "\"quantity\": 0",
+                "\"quantity\": -1",
+                "\"quantity\": 1.5",
+                "\"quantity\": \"2\"",
+                "\"quantity\": 2147483648",
+                "\"unitPriceMinor\": 0",
+                "\"unitPriceMinor\": 30000.5",
+                "\"currency\": \"USD\"",
+                "\"description\": \"\\u200b\"",
+                "\"description\": null",
+                "\"sellerId\": \"alice\"",
+                "\"orderReference\": \"order 1\"",
+                "\"providerPaymentId\": null",
+                "\"discountMinor\": 100"
+            })
+    void unclear_or_impossible_input_stores_nothing(String change) {
+        create(changed(change)).expectStatus().isBadRequest();
+
+        expectNothingStored();
+    }
+
+    @Test
+    void an_order_has_at_most_a_hundred_items() {
+        var items = String.join(", ", Collections.nCopies(101, """
+                {"sellerId": "%s", "description": "tea", "quantity": 1, "unitPriceMinor": 1000}""".formatted(alice)));
+
+        create(order("order-1", "pay_1").replaceAll("(?s)\\[.*]", Matcher.quoteReplacement("[" + items + "]")))
+                .expectStatus()
+                .isBadRequest();
+
+        expectNothingStored();
+    }
+
+    /** Each item fits into 64 bits, the order does not, or one item does not. */
+    @ParameterizedTest
+    @CsvSource({"1, 4611686018427387904", "2, 4611686018427387904"})
+    void an_amount_beyond_64_bits_is_refused(int quantity, long price) {
+        var body = order("order-1", "pay_1")
+                .replace(
+                        "\"quantity\": 2, \"unitPriceMinor\": 30000",
+                        "\"quantity\": %d, \"unitPriceMinor\": %d".formatted(quantity, price))
+                .replace(
+                        "\"quantity\": 1, \"unitPriceMinor\": 40000",
+                        "\"quantity\": 1, \"unitPriceMinor\": %d".formatted(price));
+
+        expectProblem(create(body), HttpStatus.BAD_REQUEST, "AMOUNT_TOO_LARGE");
+
+        expectNothingStored();
+    }
+
+    @Test
+    void an_order_is_read_back_with_its_items_and_payment() {
+        var location = create(order("order-1", "pay_1"))
+                .expectStatus()
+                .isCreated()
+                .returnResult()
+                .getResponseHeaders()
+                .getLocation();
+
+        http.get()
+                .uri(location)
+                .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .json("""
+                        {"orderReference": "order-1", "totalMinor": 100000, "currency": "THB",
+                         "items": [{"lineNo": 1, "sellerId": "%s", "description": "jasmine tea", "quantity": 2,
+                                    "unitPriceMinor": 30000, "amountMinor": 60000},
+                                   {"lineNo": 2, "sellerId": "%s", "description": "teapot", "quantity": 1,
+                                    "unitPriceMinor": 40000, "amountMinor": 40000}]}""".formatted(alice, bob))
+                .jsonPath("$.paymentId")
+                .isEqualTo(asSuperuser("SELECT id::text FROM payments.payment")
+                        .getFirst()
+                        .get("id"));
+    }
+
+    @Test
+    void an_unknown_order_is_not_found() {
+        expectProblem(
+                http.get()
+                        .uri("/api/v1/orders/{id}", UUID.randomUUID())
+                        .headers(headers -> headers.setBasicAuth("operator", OPERATOR_PASSWORD))
+                        .exchange(),
+                HttpStatus.NOT_FOUND,
+                "ORDER_NOT_FOUND");
+    }
+
+    @Test
+    void orders_are_refused_without_credentials() {
+        http.post()
+                .uri("/api/v1/orders")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(order("order-1", "pay_1"))
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
+        http.get()
+                .uri("/api/v1/orders/{id}", UUID.randomUUID())
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
+
+        expectNothingStored();
+    }
+
+    /** The order of Alice and Bob with one field changed. */
+    private String changed(String change) {
+        var name = change.substring(0, change.indexOf(':'));
+        var body = order("order-1", "pay_1");
+        if (!body.contains(name)) {
+            return body.replace("{\"orderReference\"", "{" + change + ", \"orderReference\"");
+        }
+        return body.replaceFirst(
+                "(?s)" + Pattern.quote(name) + ": (\"[^\"]*\"|[^,}\\]]+|\\[.*])", Matcher.quoteReplacement(change));
     }
 
     /** 2 × 300.00 from Alice and 1 × 400.00 from Bob. */
